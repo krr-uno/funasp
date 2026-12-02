@@ -47,6 +47,63 @@ class TestEndToEnd(unittest.TestCase):
                 models = self.get_models(program)
                 self.assertCountEqual(models, example.models)
 
+    def test_ground_arguments(self):
+        """Intensional functions with ground arguments.
+
+        The parser may fold ground terms such as ``f(a)`` into symbolic terms
+        instead of function terms; both forms must be rewritten alike.
+        """
+        facts = "country(a) country(b) country(c) neighbor(a,b) neighbor(b,c)"
+        cases = {
+            "assignments and body comparisons": (
+                """
+                f(a) := 1. f(b) := 2.
+                g := f(a) + f(b).
+                ok :- f(a) = 1.
+                nok :- f(b) = 1.
+                h(c) := f(a).
+                :- f(a) = f(b).
+                """,
+                ["ok\nf(a)=1 f(b)=2 g=3 h(c)=1"],
+            ),
+            "comparisons between ground functions": (
+                """
+                country(a;b;c). neighbor(a,b). neighbor(b,c).
+                color(X) := #some{r;g;b} :- country(X).
+                :- neighbor(C,D), color(C)=color(D).
+                :- color(a) = r.
+                same :- color(a) = color(c).
+                """,
+                [
+                    f"{facts}\ncolor(a)=b color(b)=g color(c)=r",
+                    f"{facts}\ncolor(a)=b color(b)=r color(c)=g",
+                    f"{facts}\ncolor(a)=g color(b)=b color(c)=r",
+                    f"{facts}\ncolor(a)=g color(b)=r color(c)=b",
+                    f"{facts} same\ncolor(a)=b color(b)=g color(c)=b",
+                    f"{facts} same\ncolor(a)=b color(b)=r color(c)=b",
+                    f"{facts} same\ncolor(a)=g color(b)=b color(c)=g",
+                    f"{facts} same\ncolor(a)=g color(b)=r color(c)=g",
+                ],
+            ),
+            "choices, undefinedness and aggregates": (
+                """
+                { x(a) := 1..3 }.
+                y(b) := x(a) + 1.
+                z :- not x(a) = _.
+                cnt := #count{ V : x(a) = V }.
+                """,
+                [
+                    "cnt=1 x(a)=1 y(b)=2",
+                    "cnt=1 x(a)=2 y(b)=3",
+                    "cnt=1 x(a)=3 y(b)=4",
+                    "z\ncnt=0",
+                ],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(program), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]

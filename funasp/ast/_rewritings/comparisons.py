@@ -52,7 +52,9 @@ class ComparisonTransformer:
                 ast.terms.ArgumentTuple(self.library, [*t.arguments, value])
                 for t in assigned_function.pool
             ]
-        elif assigned_function.symbol.type == SymbolType.Function:
+        else:
+            # Callers only pass terms accepted by ``is_function``.
+            assert assigned_function.symbol.type == SymbolType.Function
             name = assigned_function.symbol.name
             pool = [
                 ast.terms.ArgumentTuple(
