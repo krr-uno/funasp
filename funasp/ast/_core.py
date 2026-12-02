@@ -263,12 +263,12 @@ def _ast_to_str(statement: ast.statements.Statement) -> str:
 
     Parser-generated assignment encodings (``Ff(t,v)`` heads, ``Ff``/``FSf``
     head-aggregate guards, ``#show Ff/(n+1).`` signatures) are printed back
-    in ``:=``/``#showf`` syntax; all other statements are printed as-is.
+    in ``:=``/``#show f\\n.`` syntax; all other statements are printed as-is.
     """
     if isinstance(statement, ast.statements.StatementShowSignature):
         if statement.name.startswith(PARSER_PREFIX):
             name = statement.name[len(PARSER_PREFIX) :]
-            return f"#showf {name}/{statement.arity - 1}."
+            return f"#show {name}\\{statement.arity - 1}."
         return str(statement)
     if not isinstance(statement, ast.statements.StatementRule):
         return str(statement)

@@ -3,7 +3,7 @@ visited(next(Y)) :- Y = #min{X:vertex(X)}.
 visited(next(X)) :- visited(X).
 :- vertex(X), not visited(X).
 
-#showf next/1.
+#show next\1.
 
 edge(a,b; a,d; b,c; b,e; c,a; d,f; e,d; f,c; f,e).
 edge(X,Y) :- edge(Y,X).

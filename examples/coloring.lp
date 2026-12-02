@@ -6,4 +6,4 @@ neighbor(ch,fr).
 neighbor(ch,de).
 neighbor(fr,de).
 
-#showf color/1.
+#show color\1.

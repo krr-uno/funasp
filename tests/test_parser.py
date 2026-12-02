@@ -17,7 +17,7 @@ standard clingo AST nodes:
   ``HeadAggregate`` head whose left guard is ``Fa`` with relation ``Equal``.
 - ``color(X) := #some{r;g;b}.`` becomes ``FScolor(X) = #sum { ... }`` (note
   the ``FS`` prefix for ``#some`` assignments).
-- ``#showf p/1.`` becomes ``#show Fp/2. [true]`` (arity is incremented for
+- ``#show p\\1.`` becomes ``#show Fp/2. [true]`` (arity is incremented for
   the value slot).
 """
 
@@ -373,14 +373,14 @@ class TestParseAssignment2(unittest.TestCase):
             "#count { 0,ass(king(C),X): Fking(C,X): person(X) } :- country(C).",
         )
 
-    def test_showf_directive_signature(self):
-        """Test showf directive signature.
+    def test_show_function_signature(self):
+        """Test function show signature.
 
         Old: ShowFDirective node. New: StatementShowSignature with the `F`
         prefix and the arity incremented for the value slot.
         """
         rules = self.parse("""
-                           #showf p/1.
+                           #show p\\1.
                            """)
         self.assertEqual(len(rules), 1)
         rule = rules[0]

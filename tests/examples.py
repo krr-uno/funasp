@@ -109,7 +109,7 @@ EXAMPLES = [
         ],
     ),
     Example(
-        [TEST_EXAMPLES_PATH / "showf.lp"],
+        [TEST_EXAMPLES_PATH / "show_function.lp"],
         [
             """\
             a=1

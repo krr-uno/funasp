@@ -102,12 +102,13 @@ orphan(X) :- person(X), not father(X)=_, not mother(X)=_.
 
 ### Showing functions
 
-The `#showf` directive prints function atoms back in function syntax (`f(t)=v`)
+The `#show` directive with a function signature `f\n` (the paper's notation)
+prints function atoms back in function syntax (`f(t)=v`)
 instead of the internal predicate representation:
 
 ```prolog
-#showf color/1.
-#showf intersection_count/0.
+#show color\1.
+#show intersection_count\0.
 ```
 
 More examples covering each of these constructs can be found in the `examples`

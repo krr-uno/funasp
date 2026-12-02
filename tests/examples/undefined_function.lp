@@ -1,1 +1,1 @@
-#showf a/0.
+#show a\0.

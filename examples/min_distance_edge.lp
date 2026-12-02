@@ -5,4 +5,4 @@ node(1..7).
 dist(X,X):=0 :- node(X).
 dist(X,Y):=dist(X,Z)+1 :- edge(Z,Y); #false: edge(W,Y), dist(X,W)<dist(X,Z).
 
-#showf dist/2.
+#show dist\2.

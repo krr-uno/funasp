@@ -15,7 +15,7 @@ other shapes. The positions still carrying a parser prefix are:
 - ``HeadSetAggregate`` element literals (choice and rewritten ``#some``
   assignments),
 - ``HeadAggregate`` element literals (assignments inside head aggregates),
-- ``StatementShowSignature`` names (``#showf p/n`` becomes ``#show Fp/n+1.``).
+- ``StatementShowSignature`` names (``#show p\\n.`` becomes ``#show Fp/n+1.``).
 
 Body atoms are never touched: the parser does not prefix body occurrences.
 The default prefix ``F`` is safe from collisions because user-written

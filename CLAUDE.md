@@ -25,7 +25,7 @@ The `clingo_funasp` parser desugars assignments **at parse time** into ordinary 
 | `{ a := 1 } :- B.` | `{ Fa(1) } :- B.` (`HeadSetAggregate`) |
 | `f(X) := #agg{…} :- B.` | `Ff(X) = #agg{…} :- B.` (`HeadAggregate` left guard, **no** value slot) |
 | `c(X) := #some{…} :- B.` | `FSc(X) = #sum{…} :- B.` (**`FS`** prefix marks `#some`) |
-| `#showf p/1.` | `#show Fp/2.` (arity+1) |
+| `#show p\1.` | `#show Fp/2.` (arity+1); `#show p/1.` stays a predicate signature |
 | body occurrences | **untouched** — `b :- a = 1.` keeps the plain comparison |
 
 The encoding is unambiguous because user-written function names cannot start with an uppercase letter. The semantic work (unnesting, uniqueness constraints, `#some` semantics, body equalities) is done by `funasp/ast/_rewritings/` — grounding the parsed output directly gives wrong answers.

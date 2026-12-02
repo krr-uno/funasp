@@ -68,9 +68,9 @@ class TestParseString:
             == "#sum { X: Fa(b,X): p(X) }."
         )
 
-    def test_showf(self):
-        assert self.parse_string("#showf a/0.") == "#show Fa/1. [true]"
-        assert self.parse_string("#showf a/1.") == "#show Fa/2. [true]"
+    def test_show_function(self):
+        assert self.parse_string("#show a\\0.") == "#show Fa/1. [true]"
+        assert self.parse_string("#show a\\1.") == "#show Fa/2. [true]"
 
     def test_file_string(self):
         assert self.parse_with_file("a.") == "a."
@@ -112,6 +112,6 @@ class TestParseString:
             == "#sum { X: Fa(b,X): p(X) }."
         )
 
-    def test_file_showf(self):
-        assert self.parse_with_file("#showf a/0.") == "#show Fa/1. [true]"
-        assert self.parse_with_file("#showf a/1.") == "#show Fa/2. [true]"
+    def test_file_show_function(self):
+        assert self.parse_with_file("#show a\\0.") == "#show Fa/1. [true]"
+        assert self.parse_with_file("#show a\\1.") == "#show Fa/2. [true]"

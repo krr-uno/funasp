@@ -3,4 +3,4 @@ q(5..15).
 r(6..7).
 intersection_count := #count{X : p(X), q(X), r(X)}.
 
-#showf intersection_count/0.
+#show intersection_count\0.

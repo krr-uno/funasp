@@ -23,5 +23,5 @@ on(B,T+1):=on(B,T) :- step(T), not on(B,T+1)!=on(B,T).  % inertia
 % Last state: all blocks at goal position
 :- on(B,last)!=goal(B).
 
-#showf move_to/2.
-%#showf on/2.
+#show move_to\2.
+%#show on\2.

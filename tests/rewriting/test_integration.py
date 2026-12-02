@@ -341,11 +341,11 @@ class TestRewriteStatements(unittest.TestCase):
             intensional_functions={"f/0", "g/1"},
         )
 
-    def test_showf_directive(self):
-        """Test #showf directive."""
+    def test_show_function(self):
+        """Test #show for function signatures."""
         self.assertTransformEqual(
             """
-            #showf color/1.
+            #show color\\1.
             color(X) := #some{r;g} :- c(X).
             """,
             """
@@ -504,7 +504,7 @@ class TestRewriteStatements(unittest.TestCase):
             f(X) := #sum{Y: p(Y)} :- q(X).
             { c := 1 }.
             p(a).
-            #showf a/0.
+            #show a\\0.
             """,
             """
             Ga(1) :- b.

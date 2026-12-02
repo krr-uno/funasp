@@ -3,7 +3,7 @@ __f_start(W) :- W = #min { X: vertex(X) }.
 visited(FUN2) :- __f_start(FUN); __f_next(FUN,FUN2).
 visited(FUN) :- visited(X); __f_next(X,FUN).
 %  :- vertex(X); #false: visited(X).
-% #showf next/1.
+% #show next\1.
 edge(a,b).
 edge(a,d).
 edge(b,c).

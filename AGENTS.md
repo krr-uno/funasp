@@ -42,7 +42,7 @@ python -m unittest tests.rewriting.test_integration -v
 
 ## Architecture
 
-The `clingo_funasp` parser desugars FASP syntax at parse time into plain clingo AST with a name-prefix encoding: `f(t) := v` becomes the atom `Ff(t,v)` (prefix + value as last argument), `f(X) := #agg{…}` becomes the head aggregate `Ff(X) = #agg{…}`, `#some` uses the `FS` prefix, `#showf p/n` becomes `#show Fp/(n+1).`. Body occurrences stay untouched. The rewriting pipeline turns this syntactic encoding into semantically correct ASP.
+The `clingo_funasp` parser desugars FASP syntax at parse time into plain clingo AST with a name-prefix encoding: `f(t) := v` becomes the atom `Ff(t,v)` (prefix + value as last argument), `f(X) := #agg{…}` becomes the head aggregate `Ff(X) = #agg{…}`, `#some` uses the `FS` prefix, `#show p\n.` becomes `#show Fp/(n+1).`. Body occurrences stay untouched. The rewriting pipeline turns this syntactic encoding into semantically correct ASP.
 
 ```
 funasp/

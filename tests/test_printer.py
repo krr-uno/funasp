@@ -64,9 +64,10 @@ class TestAstToStr(unittest.TestCase):
         )
         self.assertRoundTrip("1 <= #count{ f(X): f(X) := Y: p(X,Y) } <= 1.")
 
-    def test_showf(self):
-        """#showf directives round-trip; plain #show statements do not change."""
-        self.assertRoundTrip("#showf p/1.")
+    def test_show_function(self):
+        """Function signatures round-trip; predicate signatures do not change."""
+        self.assertRoundTrip("#show p\\1.")
+        self.assertRoundTrip("#show p\\0.")
         self.assertRoundTrip("#show q/1.", "#show q/1. [true]")
 
     def test_pass_through(self):

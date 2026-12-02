@@ -6,4 +6,4 @@ citizen(juan, spain).
 
 {king(C) := X : citizen(X,C)} = 1:- monarchy(C).
 
-#showf king/1.
+#show king\1.
