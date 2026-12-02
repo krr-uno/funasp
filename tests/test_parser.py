@@ -127,8 +127,13 @@ class TestParseAssignment2(unittest.TestCase):
         )
         self.assertTrue(all(isinstance(r, ast.statements.StatementRule) for r in rules))
         # Plain clingo rules are unchanged (no F prefix).
+        # Ground heads such as ``t(1)`` may be folded into symbolic terms.
         for index, name in ((0, "p"), (2, "r"), (4, "t")):
-            self.assertEqual(rules[index].head.literal.atom.name, name)
+            atom = rules[index].head.literal.atom
+            if isinstance(atom, ast.terms.TermSymbolic):
+                self.assertEqual(atom.symbol.name, name)
+            else:
+                self.assertEqual(atom.name, name)
         # Assignment rules carry the F-prefixed head.
         for index, name in ((1, "Fa"), (3, "Fb")):
             self.assertEqual(rules[index].head.literal.atom.name, name)

@@ -21,13 +21,15 @@ INVALID_ASTTYPES = {
     ast.head.HeadDisjunction,
 }
 
-LOC = Location(Position(Library(), "<test>", 1, 1), Position(Library(), "<test>", 1, 1))
+def dummy_location(lib: Library) -> Location:
+    """Return a dummy location created with the given library."""
+    return Location(Position(lib, "<test>", 1, 1), Position(lib, "<test>", 1, 1))
 
 
 def parse_symbolic_term(lib, term_str):
     """Parse a symbolic term from a string."""
     term = parse_term(lib, term_str)
-    return ast.terms.TermSymbolic(lib, LOC, term)
+    return ast.terms.TermSymbolic(lib, dummy_location(lib), term)
 
 
 class TestSyntacticChecker(unittest.TestCase):
@@ -377,14 +379,16 @@ class TestTermTransformer(unittest.TestCase):
                 and term.type == SymbolType.Function
                 and term.name == "b"
             ):
-                return ast.terms.TermFunction(self.lib, LOC, "x", [])
+                return ast.terms.TermFunction(self.lib, dummy_location(self.lib), "x", [])
             return None
 
+        # The variable keeps the parser from folding the ground term into a
+        # symbol, so this exercises the TermFunction path.
         self.assertTransformed(
-            ast.parse_term(self.lib, "a(b(c,d),e)"), "a(x(c,d),e)", function
+            ast.parse_term(self.lib, "a(b(c,X),e)"), "a(x(c,X),e)", function
         )
         self.assertEqual(
-            [str(t) for t in traversed_terms], ["a(b(c,d),e)", "b(c,d)", "e"]
+            [str(t) for t in traversed_terms], ["a(b(c,X),e)", "b(c,X)", "e"]
         )
 
         traversed_terms = []
@@ -416,11 +420,11 @@ class TestTermTransformer(unittest.TestCase):
                 return ast.terms.TermFunction(self.lib, term.location, "x", term.pool)
             if isinstance(term, Symbol):
                 if (term.type == SymbolType.Function and term.name == "b"):
-                    fun(ast.terms.TermSymbolic(self.lib, LOC, term), depth + 1)
-                    return ast.terms.TermFunction(self.lib, LOC, "x", [])
+                    fun(ast.terms.TermSymbolic(self.lib, dummy_location(self.lib), term), depth + 1)
+                    return ast.terms.TermFunction(self.lib, dummy_location(self.lib), "x", [])
                 if (term.type != SymbolType.Function):
-                    fun(ast.terms.TermSymbolic(self.lib, LOC, term), depth + 1)
-                    return ast.terms.TermFunction(self.lib, LOC, "y", [])
+                    fun(ast.terms.TermSymbolic(self.lib, dummy_location(self.lib), term), depth + 1)
+                    return ast.terms.TermFunction(self.lib, dummy_location(self.lib), "y", [])
             return None
 
         self.assertTransformed(
