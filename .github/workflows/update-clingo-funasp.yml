@@ -5,9 +5,9 @@ name: Update clingo-funasp
 # patch version and runs the tests against it. When they pass, it opens a
 # release pull request into develop; when they fail, it opens an issue.
 #
-# clingo-funasp rebases on upstream every Saturday at 00:00 UTC and then
-# publishes to PyPI, but GitHub often starts scheduled runs hours late, so this
-# workflow polls through the weekend. A run with nothing new does nothing.
+# jorgefandinno/clingo-funasp starts this workflow after each successful
+# upload (its notify-funasp.yml). The Sunday run is a fallback in case that
+# fails, e.g. because its token expired. A run with nothing new does nothing.
 #
 # Opening the pull request needs "Allow GitHub Actions to create and approve
 # pull requests" (Settings > Actions > General > Workflow permissions).
@@ -16,8 +16,7 @@ name: Update clingo-funasp
 
 on:
   schedule:
-    - cron: "0 6,12,18 * * 6" # Saturday 06:00, 12:00 and 18:00 UTC
-    - cron: "0 */6 * * 0" # Sunday every 6 hours
+    - cron: "0 12 * * 0" # Sunday 12:00 UTC, fallback for a missed notification
   workflow_dispatch:
 
 permissions:
