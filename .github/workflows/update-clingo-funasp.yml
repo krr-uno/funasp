@@ -1,0 +1,167 @@
+name: Update clingo-funasp
+
+# Looks for a clingo-funasp build on PyPI that the requirement on develop does
+# not allow yet. If there is one, it requires exactly that build, bumps the
+# patch version and runs the tests against it. When they pass, it opens a
+# release pull request into develop; when they fail, it opens an issue.
+#
+# clingo-funasp rebases on upstream every Saturday at 00:00 UTC and then
+# publishes to PyPI, but GitHub often starts scheduled runs hours late, so this
+# workflow polls through the weekend. A run with nothing new does nothing.
+#
+# Opening the pull request needs "Allow GitHub Actions to create and approve
+# pull requests" (Settings > Actions > General > Workflow permissions).
+# Pull requests opened with GITHUB_TOKEN do not start other workflows: the
+# tests run here instead.
+
+on:
+  schedule:
+    - cron: "0 6,12,18 * * 6" # Saturday 06:00, 12:00 and 18:00 UTC
+    - cron: "0 */6 * * 0" # Sunday every 6 hours
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: update-clingo-funasp
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -leo pipefail {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Find a new clingo-funasp build
+        id: find
+        run: |
+          pip install packaging
+          python .github/update_clingo_funasp.py check >> "$GITHUB_OUTPUT"
+
+      # Skip a build that already has a release branch or an open issue, so
+      # later polls do not repeat the work.
+      - name: Check for earlier results
+        id: todo
+        if: steps.find.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.find.outputs.latest }}
+        run: |
+          BRANCH="update/clingo-funasp-$LATEST"
+          TITLE="clingo-funasp $LATEST breaks funasp"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "Branch $BRANCH exists already." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif gh issue list --state open --search "in:title \"$TITLE\"" --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+            echo "Issue \"$TITLE\" is open already." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require the new build and bump the version
+        id: apply
+        if: steps.todo.outputs.run == 'true'
+        env:
+          LATEST: ${{ steps.find.outputs.latest }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          REQUIREMENT=$(python .github/update_clingo_funasp.py bound "$LATEST")
+          git commit -q -m "Require $REQUIREMENT" -- envs/requirements.txt pyproject.toml
+          VERSION=$(python .github/update_clingo_funasp.py bump)
+          git commit -q -m "Bump version to $VERSION" -- funasp/__version__.py pyproject.toml
+          echo "requirement=$REQUIREMENT" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          git show --stat HEAD~2..HEAD
+
+      - name: Install
+        if: steps.todo.outputs.run == 'true'
+        env:
+          LATEST: ${{ steps.find.outputs.latest }}
+        run: |
+          # PyPI can take a few minutes to serve a new release everywhere.
+          for i in $(seq 1 10); do
+            pip install --no-cache-dir -r envs/requirements.txt && break
+            [ "$i" -eq 10 ] && exit 1
+            sleep 30
+          done
+          pip install -e .
+          INSTALLED=$(python -c "import importlib.metadata as m; print(m.version('clingo-funasp'))")
+          [ "$INSTALLED" = "$LATEST" ] || { echo "Installed clingo-funasp $INSTALLED, expected $LATEST"; exit 1; }
+
+      - name: Test
+        id: test
+        if: steps.todo.outputs.run == 'true'
+        run: |
+          {
+            python funasp examples/family.lp || { code=$?; [ "$code" -eq 10 ] || [ "$code" -eq 20 ] || [ "$code" -eq 30 ] || exit "$code"; }
+            nox -s typecheck slow_test
+          } 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Open the release pull request
+        if: steps.todo.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.find.outputs.latest }}
+          BRANCH: ${{ steps.todo.outputs.branch }}
+          REQUIREMENT: ${{ steps.apply.outputs.requirement }}
+          VERSION: ${{ steps.apply.outputs.version }}
+        run: |
+          git push origin "HEAD:refs/heads/$BRANCH"
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          clingo-funasp $LATEST is on PyPI and the funasp tests (typecheck, slow_test) pass against it.
+
+          This pull request requires \`$REQUIREMENT\` and bumps funasp to $VERSION.
+
+          To release after merging it into develop:
+
+          \`\`\`bash
+          git checkout develop && git pull --ff-only
+          git checkout main && git merge --ff-only develop
+          git tag -a v$VERSION -m "funasp $VERSION"
+          git push origin main v$VERSION
+          \`\`\`
+
+          The tag starts "Deploy to PyPI", which publishes to TestPyPI, tests that release on all platforms and only then publishes to PyPI.
+          EOF
+          URL=$(gh pr create --base develop --head "$BRANCH" --title "Release funasp $VERSION with clingo-funasp $LATEST" --body-file "$RUNNER_TEMP/body.md")
+          echo "Opened $URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue for the failing tests
+        if: failure() && steps.test.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.find.outputs.latest }}
+          TITLE: ${{ steps.todo.outputs.title }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "The funasp tests fail against clingo-funasp $LATEST ([workflow run]($RUN_URL))."
+            echo
+            echo "Update funasp on develop for it; the next scheduled run (or a manual one) then opens the release pull request. Close this issue first, or the workflow skips this build."
+            echo
+            echo "Last lines of the test output:"
+            echo
+            echo '```'
+            tail -n 150 "$RUNNER_TEMP/test.log"
+            echo '```'
+          } > "$RUNNER_TEMP/issue.md"
+          URL=$(gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md")
+          echo "Opened $URL" >> "$GITHUB_STEP_SUMMARY"
