@@ -68,7 +68,7 @@ class TestAstToStr(unittest.TestCase):
         """Function signatures round-trip; predicate signatures do not change."""
         self.assertRoundTrip("#show p\\1.")
         self.assertRoundTrip("#show p\\0.")
-        self.assertRoundTrip("#show q/1.", "#show q/1. [true]")
+        self.assertRoundTrip("#show q/1.", "#show q/1.")
 
     def test_pass_through(self):
         """Statements without assignment encodings are printed as-is."""

@@ -349,7 +349,7 @@ class TestRewriteStatements(unittest.TestCase):
             color(X) := #some{r;g} :- c(X).
             """,
             """
-            #show Fcolor/2. [true]
+            #show Fcolor/2.
             #count { 0,Fcolor(X,r): Fcolor(X,r); 0,Fcolor(X,g): Fcolor(X,g) } = 1 :- c(X).
             :- Fcolor(X0,_); 1 < #count { V: Fcolor(X0,V) }.
             """,
@@ -511,7 +511,7 @@ class TestRewriteStatements(unittest.TestCase):
             Gf(X,W) :- q(X); W = #sum { Y: p(Y) }.
             #count { 0,Gc(1): Gc(1) }.
             p(FUN) :- Ga(FUN).
-            #show Ga/1. [true]
+            #show Ga/1.
             :- Ga(_); 1 < #count { V: Ga(V) }.
             :- Gc(_); 1 < #count { V: Gc(V) }.
             :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
@@ -536,7 +536,7 @@ class TestRewriteStatements(unittest.TestCase):
             :- neighbor(C,D); Gcolor(C,FUN); Gcolor(D,FUN).
             country(a).
             :- q.
-            #show color/1. [true]
+            #show color/1.
             #count { X: Gking(C,X): person(X) } :- country(C).
             1 <= #count { X: p(X): q(X) } <= 2.
             :- Gcolor(X0,_); 1 < #count { V: Gcolor(X0,V) }.

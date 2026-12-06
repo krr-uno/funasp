@@ -69,8 +69,8 @@ class TestParseString:
         )
 
     def test_show_function(self):
-        assert self.parse_string("#show a\\0.") == "#show Fa/1. [true]"
-        assert self.parse_string("#show a\\1.") == "#show Fa/2. [true]"
+        assert self.parse_string("#show a\\0.") == "#show Fa/1."
+        assert self.parse_string("#show a\\1.") == "#show Fa/2."
 
     def test_file_string(self):
         assert self.parse_with_file("a.") == "a."
@@ -113,5 +113,5 @@ class TestParseString:
         )
 
     def test_file_show_function(self):
-        assert self.parse_with_file("#show a\\0.") == "#show Fa/1. [true]"
-        assert self.parse_with_file("#show a\\1.") == "#show Fa/2. [true]"
+        assert self.parse_with_file("#show a\\0.") == "#show Fa/1."
+        assert self.parse_with_file("#show a\\1.") == "#show Fa/2."

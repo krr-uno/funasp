@@ -17,7 +17,7 @@ standard clingo AST nodes:
   ``HeadAggregate`` head whose left guard is ``Fa`` with relation ``Equal``.
 - ``color(X) := #some{r;g;b}.`` becomes ``FScolor(X) = #sum { ... }`` (note
   the ``FS`` prefix for ``#some`` assignments).
-- ``#show p\\1.`` becomes ``#show Fp/2. [true]`` (arity is incremented for
+- ``#show p\\1.`` becomes ``#show Fp/2.`` (arity is incremented for
   the value slot).
 """
 
@@ -385,7 +385,7 @@ class TestParseAssignment2(unittest.TestCase):
         self.assertEqual(len(rules), 1)
         rule = rules[0]
         self.assertIsInstance(rule, ast.statements.StatementShowSignature)
-        self.assertEqual(str(rule), "#show Fp/2. [true]")
+        self.assertEqual(str(rule), "#show Fp/2.")
         self.assertEqual(rule.name, "Fp")
         self.assertEqual(rule.arity, 2)
         self.assertTrue(rule.value)

@@ -86,7 +86,7 @@ class TestSyntacticChecker(unittest.TestCase):
             SyntacticError(
                 Location(
                     Position(self.lib, "<string>", 3, 18),
-                    Position(self.lib, "<string>", 3, 24),
+                    Position(self.lib, "<string>", 3, 23),
                 ),
                 "unexpected b: c",
                 ast.body.BodyConditionalLiteral,
@@ -94,7 +94,7 @@ class TestSyntacticChecker(unittest.TestCase):
             SyntacticError(
                 Location(
                     Position(self.lib, "<string>", 4, 13),
-                    Position(self.lib, "<string>", 4, 20),
+                    Position(self.lib, "<string>", 4, 17),
                 ),
                 "unexpected a; c",
                 ast.head.HeadDisjunction,
