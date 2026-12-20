@@ -29,8 +29,10 @@ class Control:
         """Initialize the Control instance."""
         self.library = library
         self.clingo_control = clingo_control or clingo_funasp.control.Control(
-            library.library, options
+            library.library, options, logger=library.clingo_logger
         )
+        # Clingo has validated the options at this point.
+        library.clingo_logger.configure(options)
         self.prefix = prefix
         self._rewritten_program: Optional[str]
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
@@ -49,7 +51,7 @@ class Control:
         rewrite_ctx = RewriteContext(self.library, self.prefix)
         statements = parse_files(self.library, files)
         rewritten = rewrite_statements(rewrite_ctx, statements)
-        program = ast.Program(self.library.library)
+        program = ast.Program(self.library.library, self.library.clingo_logger)
         for wrapper in rewritten:
             for statement in wrapper.rewritten:
                 program.add(statement)
@@ -72,7 +74,7 @@ class Control:
         rewrite_ctx = RewriteContext(self.library, self.prefix)
         statements = parse_string(self.library, code)
         rewritten = rewrite_statements(rewrite_ctx, statements)
-        program = ast.Program(self.library.library)
+        program = ast.Program(self.library.library, self.library.clingo_logger)
         for wrapper in rewritten:
             for statement in wrapper.rewritten:
                 program.add(statement)
@@ -85,7 +87,7 @@ class Control:
         self,
         parts: Sequence[tuple[str, Sequence[symbol.Symbol]]] = (("base", ()),),
         context: Any = None,
-    ) -> None:
+    ) -> clingo_funasp.ground.GroundResult:
         """
         Ground the given list of program parts specified by tuples of names and
         arguments.
@@ -97,6 +99,11 @@ class Control:
         context
             A context object whose methods are called during grounding using
             the `@`-syntax (if omitted, those from the main module are used).
+
+        Returns
+        -------
+        GroundResult
+            The result of grounding as reported by clingo.
 
         Notes
         -----

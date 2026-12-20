@@ -23,7 +23,7 @@ class RewriteContext:
         """Initialize the RewriteContext instance."""
         self.lib = lib
         self.prefix_function = prefix_function
-        self.ctx = ClingoRewriteContext(self.lib.library)
+        self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
         self.ctx.project_anonymous = True
         self.intensional_functions: set[SymbolSignature] = (
             set(intensional_functions) if intensional_functions is not None else set()

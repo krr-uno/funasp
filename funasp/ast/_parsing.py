@@ -62,6 +62,7 @@ def parse_string(library: core.Library, code: str) -> list[Statement]:
             library.library,
             code,
             lambda stmt: parsed.append(Statement(library.library, stmt)),
+            logger=library.clingo_logger,
         )
     except RuntimeError as e:
         if str(e) != "parsing failed":  # pragma: no cover
@@ -100,6 +101,7 @@ def parse_files(library: core.Library, files: Sequence[str]) -> list[Statement]:
             library.library,
             files,
             lambda stmt: parsed.append(Statement(library.library, stmt)),
+            logger=library.clingo_logger,
         )
     except RuntimeError as e:
         if str(e) != "parsing failed":  # pragma: no cover

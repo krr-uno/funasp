@@ -26,7 +26,7 @@ class TestEndToEnd(unittest.TestCase):
         statements = parse_string(self.library, program)
         rewritten = rewrite_statements(context, statements)
         control = ClingoControl(self.library.library, ["0"])
-        prog = ast.Program(self.library.library)
+        prog = ast.Program(self.library.library, self.library.clingo_logger)
         for wrapper in rewritten:
             for statement in wrapper.rewritten:
                 prog.add(statement)

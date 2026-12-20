@@ -7,6 +7,19 @@ from clingo_funasp import core
 from clingo_funasp.core import Library
 
 
+class ListLogger(core.Logger):
+    """Logger that collects messages in a list."""
+
+    def __init__(self, messages):
+        """Initialize the logger with the list to fill."""
+        super().__init__()
+        self.messages = messages
+
+    def log(self, message_type, message):
+        """Store the message."""
+        self.messages.append((message_type, message))
+
+
 class TestRewrite(unittest.TestCase):
 
     def setUp(self):
@@ -130,9 +143,10 @@ class TestRewrite(unittest.TestCase):
         a(X) :- b.
         """
         errors = []
-        library = Library(logger=lambda t, msg: errors.append((t, msg)))
-        rewrite_context = ast.RewriteContext(library)
-        statement = ast.parse_statement(library, program)
+        library = Library()
+        logger = ListLogger(errors)
+        rewrite_context = ast.RewriteContext(library, logger)
+        statement = ast.parse_statement(library, program, logger)
         self.assertIsInstance(statement, ast.statements.StatementRule)
         self.assertEqual(str(statement), "a(X) :- b.")
         with self.assertRaises(Exception):
@@ -153,12 +167,13 @@ class TestRewrite(unittest.TestCase):
     def test_safety_2(self):
         """Test safety 2."""
         errors = []
-        library = Library(logger=lambda t, msg: errors.append((t, msg)))
-        rewrite_context = ast.RewriteContext(library)
+        library = Library()
+        logger = ListLogger(errors)
+        rewrite_context = ast.RewriteContext(library, logger)
         program = """\
         p(Y) :- b(X); 5*Y+7=X*X.
         """
-        statement = ast.parse_statement(library, program)
+        statement = ast.parse_statement(library, program, logger)
         self.assertIsInstance(statement, ast.statements.StatementRule)
         self.assertEqual(str(statement).strip(), "p(Y) :- b(X); 5*Y+7=X*X.")
         result = ast.rewrite_statement(rewrite_context, statement)
@@ -166,7 +181,7 @@ class TestRewrite(unittest.TestCase):
         program = """\
         p(Y) :- b(X); 0*Y+7=X*X.
         """
-        statement = ast.parse_statement(library, program)
+        statement = ast.parse_statement(library, program, logger)
         self.assertIsInstance(statement, ast.statements.StatementRule)
         self.assertEqual(str(statement).strip(), "p(Y) :- b(X); 0*Y+7=X*X.")
         self.assertEqual(len(errors), 0)

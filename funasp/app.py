@@ -18,7 +18,7 @@ from funasp.util.ast import ParsingException
 class FaspApp(App):
     def __init__(self, library: Library, clingo_options: Sequence[str]) -> None:
         """Initialize the FaspApp instance."""
-        super().__init__("funasp", __version__)
+        super().__init__("funasp", __version__, logger=library.clingo_logger)
         self._order = Flag()
         self._library = library
         self._clingo_options = clingo_options
