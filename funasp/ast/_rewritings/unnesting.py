@@ -22,7 +22,7 @@ from funasp.ast._rewritings.literals import (
     unnest_functions,
 )
 from funasp.ast._rewritings.types import SymbolSignature
-from funasp.util.ast import FreshVariableGenerator
+from funasp.util.ast import FreshVariableGenerator, make_equation
 from funasp.util.iterables import map_none
 
 
@@ -58,7 +58,64 @@ class StatementUnnestTransformer:
         self.body_literal_transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib, self.intensional_functions, var_gen
         )
+        self.definedness_literals: List[ast.body.BodyConditionalLiteral] = []
         return self._rewrite(node, var_gen)
+
+    def _pop_generated_body_literals(self) -> List[ast.body.BodyLiteral]:
+        """Return and clear the literals that unnesting adds to the statement body."""
+        comparisons = [
+            *self.head_literal_transformer.pop_all_unnested_functions(),
+            *self.body_literal_transformer.pop_all_unnested_functions(),
+        ]
+        definedness = self.definedness_literals
+        self.definedness_literals = []
+        return [
+            *(ast.body.BodySimpleLiteral(self.lib, comp) for comp in comparisons),
+            *definedness,
+        ]
+
+    def _intensional_entries(
+        self, term: ast.terms.TermOrProjection
+    ) -> ast.terms.TermOrProjection:
+        """Drop the entries of a pooled function term that are not intensional."""
+        if not isinstance(term, ast.terms.TermFunction):
+            return term
+        pool = [
+            arguments
+            for arguments in term.pool
+            if SymbolSignature(term.name, len(arguments.arguments))
+            in self.intensional_functions
+        ]
+        return term.update(self.lib, pool=pool)
+
+    def _add_definedness_literals(
+        self,
+        node: ast.body.BodyConditionalLiteral,
+        condition: List[ast.literals.Literal],
+        comparisons: List[ast.literals.LiteralComparison],
+    ) -> None:
+        """
+        Require the functions in the main literal of a conditional literal to be defined.
+
+        For ``p(f(X)) : q(X)`` this records ``f(X) = _ : q(X)``. Comparisons are
+        ordered innermost first, so each one may use the variables of the
+        preceding ones, which therefore belong to its condition.
+        """
+        for i, comparison in enumerate(comparisons):
+            location = comparison.location
+            anonymous = ast.terms.TermVariable(self.lib, location, "_", anonymous=True)
+            function = self._intensional_entries(comparison.left)
+            assert isinstance(function, ast.terms.Term)
+            self.definedness_literals.append(
+                ast.body.BodyConditionalLiteral(
+                    self.lib,
+                    node.location,
+                    make_equation(
+                        self.lib, location, function, anonymous, node.literal.sign
+                    ),
+                    [*condition, *comparisons[:i]],
+                )
+            )
 
     @singledispatchmethod
     def _rewrite_literal[
@@ -69,8 +126,8 @@ class StatementUnnestTransformer:
     ](
         self, node: T, var_gen: FreshVariableGenerator
     ) -> T | None:
-        """Default: recurse into the node's children."""
-        return node.transform(self.lib, self._rewrite_literal, var_gen)
+        """Default: leave the node, such as a theory atom, unchanged."""
+        return None
 
     @_rewrite_literal.register
     def _(
@@ -112,13 +169,18 @@ class StatementUnnestTransformer:
         node: ast.body.BodyConditionalLiteral,
         var_gen: FreshVariableGenerator,
     ) -> ast.body.BodyConditionalLiteral | None:
-        """Rewrite a conditional literal and append any generated comparisons to its condition."""
-        update = {}
-        literal = self.body_literal_transformer.unnest(node.literal)
-        if literal is not None:
-            update["literal"] = literal
-        condition = []
-        local_comps: List[ast.literals.LiteralComparison] = []
+        """
+        Rewrite a conditional literal and append any generated comparisons to its condition.
+
+        The comparisons generated for the main literal must stay inside the
+        condition because their variables may be local to the conditional
+        literal: ``p(f(X)) : q(X)`` becomes ``p(FUN) : q(X), f(X) = FUN``. On its
+        own, this would hold vacuously where ``f(X)`` is undefined, but an atom
+        over an undefined function is false. Hence, unless the main literal is
+        negated, the functions are additionally required to be defined.
+        """
+        condition: List[ast.literals.Literal] = []
+        condition_comps: List[ast.literals.LiteralComparison] = []
         is_new_condition = False
         for cond in node.condition:
             new_cond, comps = unnest_functions(
@@ -131,13 +193,28 @@ class StatementUnnestTransformer:
             if new_cond is not None:
                 is_new_condition = True
                 condition.append(new_cond)
-                local_comps.extend(comps)
+                condition_comps.extend(comps)
             else:
                 condition.append(cond)
-        if is_new_condition or local_comps:
-            condition.extend(local_comps)
-            update["condition"] = condition
-        return node.update(self.lib, **update) if update else None
+        condition.extend(condition_comps)
+
+        literal, literal_comps = unnest_functions(
+            self.lib, node.literal, self.intensional_functions, var_gen
+        )
+        if literal is None and not is_new_condition:
+            return None
+        # The equations bind the fresh variables, so they are always positive.
+        literal_comps = [
+            comp.update(self.lib, sign=ast.literals.Sign.NoSign)
+            for comp in literal_comps
+        ]
+        if node.literal.sign != ast.literals.Sign.Single:
+            self._add_definedness_literals(node, condition, literal_comps)
+        return node.update(
+            self.lib,
+            literal=literal if literal is not None else node.literal,
+            condition=[*condition, *literal_comps],
+        )
 
     # Aggregates
     #
@@ -146,11 +223,13 @@ class StatementUnnestTransformer:
     # ``HeadAggregateElement``s back. singledispatch cannot dispatch on a type
     # parameter, so the classes are registered explicitly.
     @_rewrite_literal.register(ast.body.BodyAggregate)
+    @_rewrite_literal.register(ast.body.BodySetAggregate)
     @_rewrite_literal.register(ast.head.HeadAggregate)
     @_rewrite_literal.register(ast.head.HeadSetAggregate)
     def _[
         A: (
             ast.body.BodyAggregate,
+            ast.body.BodySetAggregate,
             ast.head.HeadAggregate,
             ast.head.HeadSetAggregate,
         )
@@ -277,6 +356,50 @@ class StatementUnnestTransformer:
         """Rewrite a simple head literal by unnesting intensional functions within it."""
         return self.head_literal_transformer.unnest(node)
 
+    @_rewrite_literal.register
+    def _(
+        self, node: ast.head.HeadDisjunction, var_gen: FreshVariableGenerator
+    ) -> ast.head.HeadDisjunction | None:
+        """
+        Rewrite the disjuncts of a disjunctive head.
+
+        Plain disjuncts are treated like simple heads: their comparisons go to
+        the rule body. Conditional disjuncts keep them in their own condition.
+        """
+        elements = map_none(
+            lambda elem: (
+                self._rewrite_literal(elem, var_gen)
+                if isinstance(elem, ast.head.HeadConditionalLiteral)
+                else self.head_literal_transformer.unnest(elem)
+            ),
+            node.elements,
+        )
+        return node.update(self.lib, elements=elements) if elements else None
+
+    @_rewrite_literal.register
+    def _(
+        self, node: ast.head.HeadConditionalLiteral, var_gen: FreshVariableGenerator
+    ) -> ast.head.HeadConditionalLiteral | None:
+        """Rewrite a conditional disjunct, keeping its comparisons in its condition."""
+        transformer = UnnestFunctionsInLiteralsTransformer(
+            self.lib,
+            self.intensional_functions,
+            var_gen,
+            unnest_left_guard_equality=True,
+            allowed_in_negated_literals=False,
+        )
+        update: dict[str, Any] = {}
+        literal = transformer.unnest(node.literal)
+        if literal is not None:
+            update["literal"] = literal
+        # Equalities in the condition stay in place, as in any other condition.
+        transformer.unnest_left_guard_equality = False
+        condition = map_none(transformer.unnest, node.condition)
+        comparisons = transformer.pop_all_unnested_functions()
+        if condition or comparisons:
+            update["condition"] = [*(condition or node.condition), *comparisons]
+        return node.update(self.lib, **update) if update else None
+
     @singledispatchmethod
     def _rewrite(
         self, node: ast.statements.Statement, _: FreshVariableGenerator
@@ -306,11 +429,7 @@ class StatementUnnestTransformer:
         if new_head is None and not are_new_body_literals:
             return node
 
-        for comp in self.head_literal_transformer.pop_all_unnested_functions():
-            new_body_literals.append(ast.body.BodySimpleLiteral(self.lib, literal=comp))
-
-        for comp in self.body_literal_transformer.pop_all_unnested_functions():
-            new_body_literals.append(ast.body.BodySimpleLiteral(self.lib, literal=comp))
+        new_body_literals.extend(self._pop_generated_body_literals())
 
         update = {}
         if new_head is not None:
@@ -354,7 +473,13 @@ class StatementUnnestTransformer:
         are_new_body_literals = False
 
         for lit in node.body:
-            new_lit = transformer.unnest(lit)
+            # Conditional literals and aggregates have local variables, so they are
+            # rewritten as in rule bodies.
+            new_lit = (
+                transformer.unnest(lit)
+                if isinstance(lit, ast.body.BodySimpleLiteral)
+                else self._rewrite_literal(lit, var_gen)
+            )
             if new_lit is None:
                 new_body_literals.append(lit)
             else:
@@ -381,6 +506,8 @@ class StatementUnnestTransformer:
             new_body_literals_from_comps.extend(
                 map(lambda c: ast.body.BodySimpleLiteral(self.lib, c), comps_2)
             )
+
+        new_body_literals_from_comps.extend(self._pop_generated_body_literals())
 
         update["body"] = new_body_literals_from_comps
 
