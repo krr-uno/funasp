@@ -16,6 +16,11 @@ This applies to the conditions of body aggregates, conditional body literals,
 choices, head aggregates and optimization statements. Conditions in disjunctive
 heads are left alone, since functions are rejected there.
 
+A set aggregate like ``{ not p(f(X)) : q(X) }`` abbreviates a ``#count``
+aggregate whose tuples represent the literals. As ``f(X)`` may be undefined, the
+tuple contains the variables of the literal instead of the function values:
+``{ not AUXi(X) : q(X) }`` counts each ``X`` once.
+
 Variables that the literal itself does not bind, like ``Y`` in
 ``not f(X) < Y``, are bound by adding the positive literals of the surrounding
 condition and body to the auxiliary rule. This preserves the meaning because
@@ -102,6 +107,23 @@ class _ConditionLifter:
             FreshVariableGenerator(),
         )
         return bool(comparisons)
+
+    def _is_definedness_test(self, literal: ast.literals.Literal) -> bool:
+        """
+        Return whether a literal is a negated test like ``not f(X) = _``.
+
+        Clingo reports the anonymous variable as unsafe where such a literal is
+        the main literal of an element or the head of a rule.
+        """
+        return (
+            isinstance(literal, ast.literals.LiteralComparison)
+            and literal.sign != ast.literals.Sign.NoSign
+            and "_" in collect_variables(literal)
+            and any(
+                self._is_intensional(term)
+                for term in (literal.left, *(guard.term for guard in literal.right))
+            )
+        )
 
     def _bound_variables(self, node: AST) -> set[str]:
         """
@@ -194,36 +216,50 @@ class _ConditionLifter:
         )
         return [*result, ast.body.BodySimpleLiteral(self.library, atom)]
 
+    def _lift(
+        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+    ) -> ast.literals.Literal:
+        """Replace a literal by an auxiliary atom with the same negation."""
+        positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
+        variables = _variables([literal])
+        rule_body: list[ast.body.BodyLiteral] = [
+            ast.body.BodySimpleLiteral(self.library, positive)
+        ]
+        if not variables <= self._bound_variables(positive):
+            rule_body.extend(self._binding_literals(literal, condition, body))
+        atom = self._add_rule(literal.location, variables, rule_body)
+        return atom.update(self.library, sign=literal.sign)
+
     def _rewrite_condition(
         self, condition: _Condition, body: _Body
     ) -> list[ast.literals.Literal] | None:
         """Lift the literals of a condition within the given body."""
         if not any(map(self._needs_lifting, condition)):
             return None
-        new_condition: list[ast.literals.Literal] = []
-        for i, literal in enumerate(condition):
-            if not self._needs_lifting(literal):
-                new_condition.append(literal)
-                continue
-            positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
-            variables = _variables([literal])
-            rule_body: list[ast.body.BodyLiteral] = [
-                ast.body.BodySimpleLiteral(self.library, positive)
-            ]
-            if not variables <= self._bound_variables(positive):
-                others = [*condition[:i], *condition[i + 1 :]]
-                rule_body.extend(self._binding_literals(literal, others, body))
-            atom = self._add_rule(literal.location, variables, rule_body)
-            new_condition.append(atom.update(self.library, sign=literal.sign))
-        return new_condition
+        return [
+            (
+                self._lift(literal, [*condition[:i], *condition[i + 1 :]], body)
+                if self._needs_lifting(literal)
+                else literal
+            )
+            for i, literal in enumerate(condition)
+        ]
+
+    def _rewrite_main(
+        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+    ) -> ast.literals.Literal | None:
+        """Lift the main literal of an aggregate element or a rule head."""
+        if self._needs_lifting(literal) or self._is_definedness_test(literal):
+            return self._lift(literal, condition, body)
+        return None
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
         if isinstance(node, ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral):
             if node.literal.sign != ast.literals.Sign.Double:
                 return node
-            lifted = self._rewrite_condition([node.literal], body)
-            return node.update(self.library, literal=lifted[0]) if lifted else node
+            lifted = self._rewrite_main(node.literal, [], body)
+            return node.update(self.library, literal=lifted) if lifted else node
         if isinstance(node, ast.body.BodyConditionalLiteral):
             return self._rewrite_element(node, body)
         if isinstance(
@@ -240,11 +276,23 @@ class _ConditionLifter:
         return node
 
     def _rewrite_element(self, element: Any, body: _Body) -> Any:
-        """Lift the condition of an aggregate element or conditional literal."""
+        """
+        Lift the condition of an aggregate element or conditional literal.
+
+        The main literals of set aggregates, choices and head aggregates are part
+        of the condition once clingo expands them, so they are lifted as well.
+        """
+        update: dict[str, Any] = {}
         condition = self._rewrite_condition(element.condition, body)
-        if condition is None:
-            return element
-        return element.update(self.library, condition=condition)
+        if condition is not None:
+            update["condition"] = condition
+        if isinstance(
+            element, ast.aggregates.SetAggregateElement | ast.head.HeadAggregateElement
+        ):
+            literal = self._rewrite_main(element.literal, element.condition, body)
+            if literal is not None:
+                update["literal"] = literal
+        return element.update(self.library, **update) if update else element
 
     def rewrite_statement(
         self, statement: ast.statements.Statement

@@ -7,7 +7,6 @@ from clingo_funasp.symbol import Number
 
 from funasp.control import Control
 from funasp.core import Library
-from funasp.util.ast import RewritingException
 
 # f(3) is undefined.
 FACTS = "q(1..3). f(1) := 1. f(2) := 2. g := 1. p(1)."
@@ -242,17 +241,37 @@ class TestNegatedConditions(unittest.TestCase):
             ["q(1) q(2)\nf(1)=1 f(2)=2 n(1)=2 n(2)=1"],
         )
 
-    def test_rejected(self):
-        """Functions in negated literals that aggregates count or choose are rejected."""
-        for literal in ("not p(f)", "not not p(f)", "not f != 1"):
+    def test_main_literals(self):
+        """Set aggregates, choices and head aggregates range over negated literals.
+
+        Each binding of the variables of the literal counts once, also if the
+        function is undefined, like in ``#count{ X : LIT, q(X) }``.
+        """
+        negated = {lit: n for lit, n in LITERALS.items() if lit.startswith("not")}
+        for literal, values in negated.items():
             for rule in (
-                f"a :- 1 <= {{ {literal} : q(X) }}.",
-                f"{{ {literal} : q(X) }}.",
-                f"1 = #count{{ X : {literal} : q(X) }}.",
+                f"n(N) :- N = {{ {literal} : q(X) }}.",
+                f"N {{ {literal} : q(X) }} N :- n(N). 1 {{ n(0..3) }} 1.",
+                f"N = #count{{ X : {literal} : q(X) }} :- n(N). 1 {{ n(0..3) }} 1.",
             ):
                 with self.subTest(rule):
-                    with self.assertRaisesRegex(
-                        RewritingException,
-                        "error: intensional functions are not allowed in negated literals",
-                    ):
-                        self.control(f"f := 1. {rule}")
+                    self.assertEqual(
+                        self.models(f"{FACTS} {rule} #show n/1."),
+                        [f"n({len(values)})"],
+                    )
+
+    def test_equal_values(self):
+        """Literals are counted by their variables, not by the function values."""
+        self.assertEqual(
+            self.models("""
+                q(1..3). f(1..2) := 5. #show n/1.
+                n(N) :- N = { not p(f(X)) : q(X) }.
+                """),
+            ["n(3)"],
+        )
+
+    def test_head_definedness(self):
+        """A doubly negated definedness test in a head acts as a constraint."""
+        rule = "not not f(X) = _ :- q(X)."
+        self.assertEqual(self.models(f"q(1..2). f(1..2) := 5. {rule}"), ["q(1) q(2)\nf(1)=5 f(2)=5"])
+        self.assertEqual(self.models(f"q(1..2). f(1) := 5. {rule}"), [])

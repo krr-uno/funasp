@@ -16,8 +16,6 @@ from clingo_funasp.symbol import Symbol
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
-    RewritingException,
-    SemanticError,
     replace_term,
 )
 from funasp.util.iterables import map_none
@@ -69,7 +67,6 @@ def unnest_functions[
     outer: bool = True,
     sign: ast.literals.Sign | None = None,
     unnest_left_guard_equality: bool = False,
-    allowed_in_negated_literals: bool = True,
 ) -> tuple[T | None, List[ast.literals.LiteralComparison]]:
     """
     Unnest intensional functions in a given rule and return the list of generated comparisons.
@@ -79,7 +76,6 @@ def unnest_functions[
         intensional_functions,
         variable_generator,
         unnest_left_guard_equality,
-        allowed_in_negated_literals,
     )
 
     new_node = transformer.unnest(
@@ -101,7 +97,6 @@ class UnnestFunctionsInLiteralsTransformer:
         intensional_functions: Set[SymbolSignature],
         variable_generator: FreshVariableGenerator,
         unnest_left_guard_equality: bool = False,
-        allowed_in_negated_literals: bool = True,
     ):
         """Initialize the literal unnesting transformer and its state."""
         self.lib = lib
@@ -109,7 +104,6 @@ class UnnestFunctionsInLiteralsTransformer:
         self.var_gen = variable_generator
         self.unnested_functions: List[ast.literals.LiteralComparison] = []
         self.unnest_left_guard_equality = unnest_left_guard_equality
-        self.allowed_in_negated_literals = allowed_in_negated_literals
 
     def pop_all_unnested_functions(self) -> List[ast.literals.LiteralComparison]:
         """Return and clear the comparisons generated during unnesting."""
@@ -156,20 +150,6 @@ class UnnestFunctionsInLiteralsTransformer:
         """Unnest intensional functions inside a symbolic literal."""
         return node.transform(self.lib, self.unnest, outer=True, sign=node.sign)
 
-    def _negated_literal_error(
-        self, location: Location, node: object
-    ) -> RewritingException:
-        """Return the error for a function in a negated literal that is not allowed."""
-        return RewritingException(
-            [
-                SemanticError(
-                    location,
-                    "intensional functions are not allowed in negated literals of "
-                    f"set aggregates, choices and head aggregates: '{node}'",
-                )
-            ]
-        )
-
     def _flip_equality(
         self,
         node: ast.literals.LiteralComparison,
@@ -208,18 +188,11 @@ class UnnestFunctionsInLiteralsTransformer:
             if not self.unnest_left_guard_equality:
                 outer_left = True
 
-        unnested = len(self.unnested_functions)
         left = self.unnest(node.left, outer_left, sign=sign)
         right = map_none(
             lambda rg: rg.transform(self.lib, self.unnest, outer=False, sign=sign),
             node.right,
         )
-        if (
-            not self.allowed_in_negated_literals
-            and node.sign == ast.literals.Sign.Single
-            and len(self.unnested_functions) > unnested
-        ):
-            raise self._negated_literal_error(node.location, node)
         update = {}
         if left is not None:
             update["left"] = left
@@ -244,14 +217,7 @@ class UnnestFunctionsInLiteralsTransformer:
             """Return whether the term should be replaced."""
             if outer and depth <= 0:
                 return False
-            if self._is_intensional_term(term):
-                if not self.allowed_in_negated_literals and sign in {
-                    ast.literals.Sign.Single,
-                    ast.literals.Sign.Double,
-                }:
-                    raise self._negated_literal_error(node.location, node)
-                return True
-            return False
+            return self._is_intensional_term(term)
 
         return replace_term(
             self.lib,
