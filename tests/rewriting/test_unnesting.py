@@ -50,6 +50,13 @@ class TestUnnestStatement(unittest.TestCase):
             ["p(X) :- q(X); not r(X)."],
         )
 
+    def test_theory_atom_no_change(self):
+        """Theory atoms are not unnested."""
+        self.assertEqual(
+            self.unnest("p(X) :- q(X); &t { f(X) }.", {"f/1"}),
+            ["p(X) :- q(X); &t { f(X) }."],
+        )
+
     def test_unchanged_statements_are_identical(self):
         """Statements without intensional functions are returned as is."""
         context = RewriteContext(

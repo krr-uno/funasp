@@ -112,6 +112,43 @@ class ComparisonTransformer:
             ),
         )
 
+    @_dispatch.register
+    def _(
+        self, node: ast.body.BodyConditionalLiteral
+    ) -> ast.body.BodyConditionalLiteral | None:
+        """
+        Rewrite functional equalities in a conditional literal.
+
+        An anonymous value in the main literal, as in ``f(X) = _ : q(X)``, is
+        turned into a projection. Clingo does this itself everywhere except in
+        this position, where it reports the variable as unsafe.
+        """
+        new_node = node.transform(self.library, self._dispatch)
+        if new_node is None or not isinstance(
+            node.literal, ast.literals.LiteralComparison
+        ):
+            return new_node
+        value = node.literal.right[0].term
+        literal = new_node.literal
+        if (
+            not isinstance(literal, ast.literals.LiteralSymbolic)
+            or not isinstance(value, ast.terms.TermVariable)
+            or not value.anonymous
+        ):
+            return new_node
+        assert isinstance(literal.atom, ast.terms.TermFunction)
+        projection = ast.terms.Projection(self.library, value.location)
+        pool = [
+            arguments.update(
+                self.library, arguments=[*arguments.arguments[:-1], projection]
+            )
+            for arguments in literal.atom.pool
+        ]
+        atom = literal.atom.update(self.library, pool=pool)
+        return new_node.update(
+            self.library, literal=literal.update(self.library, atom=atom)
+        )
+
     def rewrite(self, node: ast.statements.Statement) -> ast.statements.Statement:
         """Rewrite all intensional functional equalities in a statement."""
         result = self._dispatch(node) or node

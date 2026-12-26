@@ -104,6 +104,70 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_nested_function_scopes(self):
+        """Functions in disjunctions, conditional literals and set-aggregate guards.
+
+        Covers items A1 to A3 of the bug report of 2026-07-03.
+        """
+        cases = {
+            "disjunction": (
+                "f(a) := 1. p(f(a)) | q.",
+                ["p(1)\nf(a)=1", "q\nf(a)=1"],
+            ),
+            "disjunction, undefined function": (
+                "{ f(a) := 1 }. p(f(a)) | q.",
+                ["", "p(1)\nf(a)=1", "q\nf(a)=1"],
+            ),
+            "conditional disjunct": (
+                "f(1) := 3. f(2) := 4. d(1..2). p(f(X)) : d(X) | q.",
+                [
+                    "d(1) d(2) p(3)\nf(1)=3 f(2)=4",
+                    "d(1) d(2) p(4)\nf(1)=3 f(2)=4",
+                    "d(1) d(2) q\nf(1)=3 f(2)=4",
+                ],
+            ),
+            "conditional literal": (
+                """
+                q(1). q(2). f(1) := 3. f(2) := 4. p(3). { p(4) }.
+                r :- p(f(X)) : q(X).
+                """,
+                [
+                    "p(3) q(1) q(2)\nf(1)=3 f(2)=4",
+                    "p(3) p(4) q(1) q(2) r\nf(1)=3 f(2)=4",
+                ],
+            ),
+            "conditional literal, undefined function": (
+                "q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }. r :- p(f(X)) : q(X).",
+                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+            ),
+            "conditional literal, doubly negated": (
+                """
+                q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }.
+                r :- not not p(f(X)) : q(X).
+                """,
+                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+            ),
+            "conditional literal, no self-support": (
+                "q(1). p(3). f(1) := 3 :- r. r :- p(f(X)) : q(X).",
+                ["p(3) q(1)"],
+            ),
+            "defined in all cases": (
+                "q(1). q(2). f(1) := 3. { f(2) := 4 }. r :- f(X) = _ : q(X).",
+                ["q(1) q(2)\nf(1)=3", "q(1) q(2) r\nf(1)=3 f(2)=4"],
+            ),
+            "set aggregate, left guard": (
+                "f(a) := 1. p(1). r :- f(a) { p(X) }.",
+                ["p(1) r\nf(a)=1"],
+            ),
+            "set aggregate, right guard": (
+                "f(a) := 0. p(1). r :- { p(X) } f(a).",
+                ["p(1)\nf(a)=0"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(program), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]
