@@ -1,12 +1,12 @@
 [project]
 name = "funasp"
-version = "0.0.9"
+version = "0.0.10"
 description = "A functional ASP solver"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "colorama>=0.4.6",
-    "clingo-funasp>=6.0.0.post29,<6.0.0.post30",
+    "clingo-funasp>=6.0.0.post30,<6.0.0.post31",
     ]
 
 [[project.authors]]
