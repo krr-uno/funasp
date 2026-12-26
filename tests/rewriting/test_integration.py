@@ -15,6 +15,7 @@ from clingo_funasp import ast
 from funasp.ast import RewriteContext, parse_string, rewrite_statements
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.core import Library
+from funasp.util.ast import RewritingException
 from tests.restore_anonymous_term_variables import restore_anonymous_term_variables
 
 
@@ -667,42 +668,43 @@ class TestRewriteStatements(unittest.TestCase):
             intensional_functions={"f/1"},
         )
 
-    def test_disjunction_unnesting(self):
-        """Test intensional functions in plain and conditional disjuncts."""
+    def test_disjunction_without_functions_in_head(self):
+        """Test that disjunctive heads allow functions in the rule body."""
         self.assertTransformEqual(
+            "p(X) : d(X) | q(g(1)) :- r(f(a)).",
             """
-            p(f(a)) | q.
-            f(a) = 1 | q :- r.
-            p(f(X)) : d(X) | q.
-            p(X) : d(X), d(f(X)) | q.
-            p(X) : d(X), f(X) = 1 | q.
-            """,
-            """
-            p(FUN); q :- Ff(a,FUN).
-            q :- r; Ff(a,FUN); FUN!=1.
-            p(FUN): d(X), Ff(X,FUN); q.
-            p(X): d(X), d(FUN), Ff(X,FUN); q.
-            p(X): d(X), Ff(X,1); q.
+            p(X): d(X); q(g(1)) :- r(FUN); Ff(a,FUN).
             :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/1"},
         )
 
-    def test_disjunction_conditional_unchanged(self):
-        """Test that conditional disjuncts without functions are unchanged."""
-        self.assertTransformEqual(
-            "p(X) : d(X) | q.",
-            "p(X): d(X); q.",
-        )
-
-    def test_intensional_in_negated_disjunct(self):
-        """Test that functions in negated conditional disjuncts are rejected."""
-        for program in ("not p(f(X)) : d(X) | q.", "p(X) : d(X), not d(f(X)) | q."):
-            with self.subTest(program), self.assertRaisesRegex(
-                RuntimeError,
-                r"Intensional functions are not allowed in negated literals",
-            ):
-                self.assertTransformEqual(program, "", intensional_functions={"f/1"})
+    def test_intensional_in_disjunction(self):
+        """Test that intensional functions in disjunctive heads are rejected."""
+        cases = {
+            "p(f(a)) | q.": ["1:1-8", "f(a)"],
+            "q | f(a) = 1.": ["1:5-9", "f(a)"],
+            "not p(f(a)) | q.": ["1:5-12", "f(a)"],
+            "not not p(f(a)) | q.": ["1:9-16", "f(a)"],
+            "p(f(X)) : d(X) | q.": ["1:3-7", "f(X)"],
+            "p(X) : d(X), d(f(X)) | q.": ["1:16-20", "f(X)"],
+            "p(X) : d(X), f(X) = 1 | q.": ["1:14-18", "f(X)"],
+            "p(f(X)) : d(X).": ["1:3-7", "f(X)"],
+        }
+        for program, (location, function) in cases.items():
+            with self.subTest(program):
+                with self.assertRaises(RewritingException) as cm:
+                    self.assertTransformEqual(
+                        program, "", intensional_functions={"f/1"}
+                    )
+                self.assertEqual(
+                    [str(error) for error in cm.exception.errors],
+                    [
+                        f"<string>:{location}: error: intensional functions are not "
+                        "allowed in disjunctions or conditional literals in rule "
+                        f"heads: '{function}'"
+                    ],
+                )
 
     def test_head_aggregate_element_unnesting(self):
         """Test intensional functions inside head aggregate elements."""

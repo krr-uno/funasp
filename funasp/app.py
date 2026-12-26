@@ -12,7 +12,7 @@ from colorama import init as colorama_init
 from funasp.__version__ import __version__
 from funasp.control import Control
 from funasp.core import Library
-from funasp.util.ast import ParsingException
+from funasp.util.ast import ParsingException, RewritingException
 
 
 class FaspApp(App):
@@ -66,7 +66,7 @@ class FaspApp(App):
             if clingo_control.mode == ClingoControlMode.Rewrite:
                 print(self._control.get_rewritten_program())
                 return
-        except ParsingException as e:
+        except (ParsingException, RewritingException) as e:
             for error in e.errors:
                 sys.stderr.write(str(error) + "\n")
             self._errors.append(e)
@@ -90,7 +90,8 @@ class FaspApp(App):
                 file=sys.stderr,
             )
         if any(
-            isinstance(error, RuntimeError) and error.args[0] == "rewriting failed"
+            isinstance(error, RewritingException)
+            or (isinstance(error, RuntimeError) and error.args[0] == "rewriting failed")
             for error in self._errors
         ):
             print(
