@@ -1,3 +1,5 @@
+from typing import Iterable
+
 from clingo_funasp.ast import RewriteContext as ClingoRewriteContext
 
 from funasp.ast._rewritings.types import SymbolSignature
@@ -19,8 +21,14 @@ class RewriteContext:
         prefix_function: str = "F",
         *,
         intensional_functions: set[SymbolSignature] | None = None,
+        constants: Iterable[str] = (),
     ):
-        """Initialize the RewriteContext instance."""
+        """
+        Initialize the RewriteContext instance.
+
+        ``constants`` are the names of the constants defined outside of the
+        statements to rewrite, e.g., with the option ``-c``.
+        """
         self.lib = lib
         self.prefix_function = prefix_function
         self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
@@ -28,3 +36,16 @@ class RewriteContext:
         self.intensional_functions: set[SymbolSignature] = (
             set(intensional_functions) if intensional_functions is not None else set()
         )
+        self.constants: set[str] = set(constants)
+
+    def set_program_parameters(self, parameters: Iterable[str]) -> None:
+        """
+        Set the parameters of the program part whose statements come next.
+
+        Clingo simplifies terms while rewriting. It must not evaluate terms over
+        constants and program parameters, like ``1..n``, whose values are only
+        substituted when the rewritten program is joined into a control.
+        """
+        self.ctx.clear_params()
+        for name in sorted(self.constants.union(parameters)):
+            self.ctx.add_param(name)

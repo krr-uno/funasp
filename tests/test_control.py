@@ -7,6 +7,9 @@ import textwrap
 from typing import Iterable
 import unittest
 
+from clingo_funasp.symbol import Number
+
+from funasp.ast import RewriteContext, parse_string, rewrite_statements
 from funasp.control import Control
 from funasp.core import Library
 from funasp.solve import Model
@@ -70,3 +73,66 @@ class TestControl(unittest.TestCase):
             control.ground()
             captured_output = out.getvalue().strip()
             self.assertEqual(captured_output, "")
+
+    def get_string_models(self, programs, options=(), parts=(("base", ()),)):
+        """Parse the programs one after the other; return messages and models."""
+        messages = []
+        library = Library(logger=lambda _, message: messages.append(message))
+        control = Control(library, ["0", *options])
+        for program in programs:
+            control.parse_string(program)
+        control.ground(parts)
+        models = [str(model) for model in control.solve()]
+        self.assertEqual(messages, [])
+        return models
+
+    def test_constants(self):
+        """Terms over constants are evaluated with the value of the constant."""
+        some = "f := #some{1..n}."
+        override = ["-c", "n=2"]
+        cases = {
+            "range": (["#const n=3. q(1..n)."], [], ["q(1) q(2) q(3)"]),
+            "range, -c": (["#const n=3. q(1..n)."], override, ["q(1) q(2)"]),
+            "range, only -c": (["q(1..n)."], override, ["q(1) q(2)"]),
+            "some": (["#const n=3. " + some], [], ["f=1", "f=2", "f=3"]),
+            "some, -c": (["#const n=3. " + some], override, ["f=1", "f=2"]),
+            "some, only -c": ([some], override, ["f=1", "f=2"]),
+            "defined after use": (["q(n+1). #const n=3."], [], ["q(4)"]),
+            "defined by a constant": (
+                ["#const n=m+1. #const m=1. q(1..n)."],
+                [],
+                ["q(1) q(2)"],
+            ),
+            "defined in an earlier call": (
+                ["#const n=3.", "q(n+1)."],
+                [],
+                ["q(4)"],
+            ),
+            "assignment and body": (
+                ["#const n=3. f(n) := n+1. g :- f(3) = n+1."],
+                [],
+                ["g\nf(3)=4"],
+            ),
+            "aggregate": (
+                ["#const n=3. f(X) := #sum{ Y+n : Y=1..n } :- X=n-1."],
+                [],
+                ["f(2)=15"],
+            ),
+        }
+        for name, (programs, options, expected) in cases.items():
+            with self.subTest(name):
+                models = self.get_string_models(programs, options)
+                self.assertCountEqual(models, expected)
+
+    def test_program_parameters(self):
+        """Parameters are protected, but only in their own program part."""
+        library = Library()
+        models = self.get_string_models(
+            ["#program step(t). f(t+1) := t. #program base. r(t)."],
+            parts=(("base", ()), ("step", (Number(library.library, 4),))),
+        )
+        self.assertEqual(models, ["r(t)\nf(5)=4"])
+        context = RewriteContext(library)
+        statements = parse_string(library, "#program step(t). #program base. q(t+1).")
+        rewritten = rewrite_statements(context, statements)
+        self.assertEqual(rewritten[-1].rewritten, [])
