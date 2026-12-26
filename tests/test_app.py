@@ -39,12 +39,17 @@ class TestControl(unittest.TestCase):
         return result.stdout, result.stderr
 
     def assert_models(
-        self, files: PathLike, expected_models, *, allow_errors: bool = False
+        self,
+        files: PathLike,
+        expected_models,
+        *,
+        allow_errors: bool = False,
+        extra_args: list[str] | None = None,
     ):
         """Assert models."""
         models = []
         line_number = 0
-        output, error = self.execute_app(files)
+        output, error = self.execute_app(files, extra_args)
         if not allow_errors:
             self.assertEqual(error.strip(), "")
         result = None
@@ -141,6 +146,16 @@ class TestControl(unittest.TestCase):
             [example_file],
             [""],
             allow_errors=True,
+        )
+
+    def test_constants(self):
+        """Constants are evaluated and can be overridden with ``-c``."""
+        files = [TEST_EXAMPLES_PATH / "constants.lp"]
+        self.assert_models(files, [f"q(1) q(2) q(3)\nf={i}" for i in (1, 2, 3)])
+        self.assert_models(
+            files,
+            [f"q(1) q(2)\nf={i}" for i in (1, 2)],
+            extra_args=["-c", "n=2"],
         )
 
     def test_prefix_and_print_rewrite(self):
