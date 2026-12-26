@@ -6,7 +6,11 @@ value is not in ``p``. Inside a condition it cannot be unnested in place: in
 ``not p(FUN), f(X) = FUN`` the equation requires ``f(X)`` to be defined, and a
 condition cannot contain a nested conditional literal. Hence, the literal is
 replaced by ``not AUXi(X)``, where the auxiliary rule ``AUXi(X) :- p(f(X)).``
-contains it positively. Doubly negated literals are treated in the same way.
+contains it positively. Doubly negated literals are treated in the same way,
+also directly in a rule or in the body of a weak constraint: ``not not p(f(X))``
+becomes ``not not AUXi(X)``. Unnesting it in place would leave the variable for
+the value of ``f(X)`` unsafe. (Singly negated body literals are turned into
+conditional literals instead.)
 
 This applies to the conditions of body aggregates, conditional body literals,
 choices, head aggregates and optimization statements. Conditions in disjunctive
@@ -215,6 +219,11 @@ class _ConditionLifter:
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
+        if isinstance(node, ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral):
+            if node.literal.sign != ast.literals.Sign.Double:
+                return node
+            lifted = self._rewrite_condition([node.literal], body)
+            return node.update(self.library, literal=lifted[0]) if lifted else node
         if isinstance(node, ast.body.BodyConditionalLiteral):
             return self._rewrite_element(node, body)
         if isinstance(

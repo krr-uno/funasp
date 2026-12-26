@@ -31,6 +31,7 @@ LITERALS = {
 # Programs that derive s(X) if the literal holds for X. The name of the
 # variable is fixed by an equality where it is local.
 POSITIONS = {
+    "body": "s(X) :- q(X), LIT.",
     "body aggregate": "s(Y) :- q(Y), 1 <= #count{ X : q(X), X=Y, LIT }.",
     "body set aggregate": "s(Y) :- q(Y), 1 <= { q(X) : q(X), X=Y, LIT }.",
     "conditional literal": """
@@ -93,9 +94,10 @@ class TestNegatedConditions(unittest.TestCase):
     def test_optimization(self):
         """Optimization statements and weak constraints use the same semantics."""
         for literal, expected in LITERALS.items():
-            statements = [f"#minimize{{ 1,X : q(X), {literal} }}."]
-            if literal != "not not p(f(X))":
-                statements.append(f":~ q(X), {literal}. [1,X]")
+            statements = [
+                f"#minimize{{ 1,X : q(X), {literal} }}.",
+                f":~ q(X), {literal}. [1,X]",
+            ]
             for statement in statements:
                 with self.subTest(statement):
                     control = self.control(f"{FACTS} {statement}")
@@ -181,6 +183,26 @@ class TestNegatedConditions(unittest.TestCase):
             self.models("q(1). p(1) :- 1 <= #count{ X : q(X), not p(f) }. f := 1."),
             [],
         )
+
+    def test_double_negation(self):
+        """Doubly negated literals over functions neither need nor give support."""
+        cases = {
+            "s(X) :- q(X), not not p(f(X)). f(1) := 1. { f(2) := 1..2 }.": [
+                "p(1) q(1) q(2) s(1)\nf(1)=1",
+                "p(1) q(1) q(2) s(1) s(2)\nf(1)=1 f(2)=1",
+                "p(1) q(1) q(2) s(1)\nf(1)=1 f(2)=2",
+            ],
+            "f := 1 :- not not p(f).": ["p(1) q(1) q(2)", "p(1) q(1) q(2)\nf=1"],
+            "f := 1 :- not not f != 2.": ["p(1) q(1) q(2)", "p(1) q(1) q(2)\nf=1"],
+            "f := 1. not not p(f).": ["p(1) q(1) q(2)\nf=1"],
+            "f := 2. not not p(f).": [],
+            "{ f := 1 }. not not p(f).": ["p(1) q(1) q(2)\nf=1"],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(
+                    self.models(f"q(1..2). p(1). {program}"), expected
+                )
 
     def test_auxiliary_atoms_are_hidden(self):
         """Models do not contain the auxiliary atoms, whatever the prefix."""
