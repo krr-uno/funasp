@@ -16,10 +16,16 @@ This applies to the conditions of body aggregates, conditional body literals,
 choices, head aggregates and optimization statements. Conditions in disjunctive
 heads are left alone, since functions are rejected there.
 
-A set aggregate like ``{ not p(f(X)) : q(X) }`` abbreviates a ``#count``
-aggregate whose tuples represent the literals. As ``f(X)`` may be undefined, the
-tuple contains the variables of the literal instead of the function values:
-``{ not AUXi(X) : q(X) }`` counts each ``X`` once.
+A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
+literals. Clingo represents atoms by their terms and comparisons by their
+variables. To get the result of the abbreviated aggregate:
+
+- ``{ not p(f(X)) : q(X) }`` stands for ``#count{ 1,p(f(X)) : not p(f(X)), q(X) }``.
+  It is unnested in place, which counts the values of ``f(X)`` and skips each
+  ``X`` with an undefined ``f(X)``, for which there is no tuple.
+- ``{ f(X) != 1 : q(X) }`` stands for ``#count{ 3,X : f(X) != 1, q(X) }``. In place,
+  the comparison would range over the variable for the value of ``f(X)`` instead
+  of ``X``. Hence, such comparisons are lifted even if they are not negated.
 
 Variables that the literal itself does not bind, like ``Y`` in
 ``not f(X) < Y``, are bound by adding the positive literals of the surrounding
@@ -96,10 +102,8 @@ class _ConditionLifter:
             node
         )
 
-    def _needs_lifting(self, literal: ast.literals.Literal) -> bool:
-        """Return whether a negated literal has a function that must be unnested."""
-        if literal.sign == ast.literals.Sign.NoSign:
-            return False
+    def _has_nested_function(self, literal: ast.literals.Literal) -> bool:
+        """Return whether a literal has a function that must be unnested."""
         _, comparisons = unnest_functions(
             self.library,
             literal,
@@ -108,16 +112,21 @@ class _ConditionLifter:
         )
         return bool(comparisons)
 
+    def _needs_lifting(self, literal: ast.literals.Literal) -> bool:
+        """Return whether a negated literal has a function that must be unnested."""
+        return literal.sign != ast.literals.Sign.NoSign and self._has_nested_function(
+            literal
+        )
+
     def _is_definedness_test(self, literal: ast.literals.Literal) -> bool:
         """
-        Return whether a literal is a negated test like ``not f(X) = _``.
+        Return whether a literal is a test like ``f(X) = _``, possibly negated.
 
         Clingo reports the anonymous variable as unsafe where such a literal is
         the main literal of an element or the head of a rule.
         """
         return (
             isinstance(literal, ast.literals.LiteralComparison)
-            and literal.sign != ast.literals.Sign.NoSign
             and "_" in collect_variables(literal)
             and any(
                 self._is_intensional(term)
@@ -248,10 +257,31 @@ class _ConditionLifter:
     def _rewrite_main(
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
     ) -> ast.literals.Literal | None:
-        """Lift the main literal of an aggregate element or a rule head."""
-        if self._needs_lifting(literal) or self._is_definedness_test(literal):
+        """Lift the main literal of a head-aggregate element or a rule head."""
+        if literal.sign != ast.literals.Sign.NoSign and (
+            self._has_nested_function(literal) or self._is_definedness_test(literal)
+        ):
             return self._lift(literal, condition, body)
         return None
+
+    def _rewrite_set_literal(
+        self, element: ast.aggregates.SetAggregateElement, body: _Body, in_head: bool
+    ) -> ast.literals.Literal | None:
+        """
+        Lift the main literal of a set aggregate if it is a comparison.
+
+        This also applies to positive comparisons. In a head, the auxiliary atom
+        must not be chosen, so there it is doubly negated.
+        """
+        literal = element.literal
+        if not isinstance(literal, ast.literals.LiteralComparison) or not (
+            self._has_nested_function(literal) or self._is_definedness_test(literal)
+        ):
+            return None
+        lifted = self._lift(literal, element.condition, body)
+        if in_head and literal.sign == ast.literals.Sign.NoSign:
+            return lifted.update(self.library, sign=ast.literals.Sign.Double)
+        return lifted
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
@@ -270,28 +300,32 @@ class _ConditionLifter:
             | ast.head.HeadSetAggregate
             | ast.statements.StatementOptimize,
         ):
-            elements = [self._rewrite_element(elem, body) for elem in node.elements]
+            in_head = isinstance(node, ast.head.HeadSetAggregate)
+            elements = [
+                self._rewrite_element(elem, body, in_head) for elem in node.elements
+            ]
             if any(new is not old for new, old in zip(elements, node.elements)):
                 return node.update(self.library, elements=elements)
         return node
 
-    def _rewrite_element(self, element: Any, body: _Body) -> Any:
+    def _rewrite_element(self, element: Any, body: _Body, in_head: bool = False) -> Any:
         """
         Lift the condition of an aggregate element or conditional literal.
 
-        The main literals of set aggregates, choices and head aggregates are part
-        of the condition once clingo expands them, so they are lifted as well.
+        The main literals of head aggregates and the comparisons that set
+        aggregates and choices range over are lifted as well.
         """
         update: dict[str, Any] = {}
         condition = self._rewrite_condition(element.condition, body)
         if condition is not None:
             update["condition"] = condition
-        if isinstance(
-            element, ast.aggregates.SetAggregateElement | ast.head.HeadAggregateElement
-        ):
+        literal: ast.literals.Literal | None = None
+        if isinstance(element, ast.aggregates.SetAggregateElement):
+            literal = self._rewrite_set_literal(element, body, in_head)
+        elif isinstance(element, ast.head.HeadAggregateElement):
             literal = self._rewrite_main(element.literal, element.condition, body)
-            if literal is not None:
-                update["literal"] = literal
+        if literal is not None:
+            update["literal"] = literal
         return element.update(self.library, **update) if update else element
 
     def rewrite_statement(

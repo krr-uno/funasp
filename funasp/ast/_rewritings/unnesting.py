@@ -306,7 +306,11 @@ class StatementUnnestTransformer:
         node: ast.aggregates.SetAggregateElement,
         var_gen: FreshVariableGenerator,
     ) -> ast.aggregates.SetAggregateElement | None:
-        """Rewrite a set aggregate element by unnesting its literal and condition."""
+        """
+        Rewrite a set aggregate element by unnesting its literal and condition.
+
+        The equations bind the fresh variables, so they are always positive.
+        """
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib,
             self.intensional_functions,
@@ -322,7 +326,9 @@ class StatementUnnestTransformer:
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)
-            condition.extend(extra)
+            condition.extend(
+                comp.update(self.lib, sign=ast.literals.Sign.NoSign) for comp in extra
+            )
             update["condition"] = condition
         return node.update(self.lib, **update) if update else None
 

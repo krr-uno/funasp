@@ -241,34 +241,49 @@ class TestNegatedConditions(unittest.TestCase):
             ["q(1) q(2)\nf(1)=1 f(2)=2 n(1)=2 n(2)=1"],
         )
 
-    def test_main_literals(self):
-        """Set aggregates, choices and head aggregates range over negated literals.
+    def test_head_aggregate_literals(self):
+        """Head aggregates with explicit tuples range over negated literals."""
+        for literal, values in LITERALS.items():
+            rule = f"N = #count{{ X : {literal} : q(X) }} :- n(N). 1 {{ n(0..3) }} 1."
+            with self.subTest(rule):
+                self.assertEqual(
+                    self.models(f"{FACTS} {rule} #show n/1."), [f"n({len(values)})"]
+                )
 
-        Each binding of the variables of the literal counts once, also if the
-        function is undefined, like in ``#count{ X : LIT, q(X) }``.
+    def test_set_aggregates(self):
+        """Set aggregates and choices behave like the aggregates they abbreviate.
+
+        Atoms are counted by their values, skipping undefined functions, and
+        comparisons are counted by their variables.
         """
-        negated = {lit: n for lit, n in LITERALS.items() if lit.startswith("not")}
-        for literal, values in negated.items():
-            for rule in (
+        # f(4) is undefined.
+        facts = "q(1..4). f(1..2) := 5. f(3) := 1. { p(5) }. g := 5."
+        cases = {
+            "p(f(X))": ("0,p(f(X))", (0, 1)),
+            "not p(f(X))": ("1,p(f(X))", (2, 1)),
+            "not not p(f(X))": ("2,p(f(X))", (0, 1)),
+            "f(X) != 9": ("3,X", (3, 3)),
+            "f(X) = g": ("3,X", (2, 2)),
+            "f(X) = _": ("3,X", (3, 3)),
+            "not f(X) = g": ("3,X", (2, 2)),
+            "not f(X) != 5": ("3,X", (3, 3)),
+            "not f(X) = _": ("3,X", (1, 1)),
+            "not not f(X) > 3": ("3,X", (2, 2)),
+        }
+        for literal, (terms, counts) in cases.items():
+            # Atoms without negation are chosen and not just counted in a head.
+            rules = [
                 f"n(N) :- N = {{ {literal} : q(X) }}.",
-                f"N {{ {literal} : q(X) }} N :- n(N). 1 {{ n(0..3) }} 1.",
-                f"N = #count{{ X : {literal} : q(X) }} :- n(N). 1 {{ n(0..3) }} 1.",
-            ):
+                f"n(N) :- N = #count{{ {terms} : {literal}, q(X) }}.",
+            ]
+            if literal != "p(f(X))":
+                rules.append(f"N {{ {literal} : q(X) }} N :- n(N). 1 {{ n(0..4) }} 1.")
+            for rule in rules:
                 with self.subTest(rule):
-                    self.assertEqual(
-                        self.models(f"{FACTS} {rule} #show n/1."),
-                        [f"n({len(values)})"],
+                    self.assertCountEqual(
+                        self.models(f"{facts} {rule} #show n/1. #show p/1."),
+                        [f"n({counts[0]})", f"n({counts[1]}) p(5)"],
                     )
-
-    def test_equal_values(self):
-        """Literals are counted by their variables, not by the function values."""
-        self.assertEqual(
-            self.models("""
-                q(1..3). f(1..2) := 5. #show n/1.
-                n(N) :- N = { not p(f(X)) : q(X) }.
-                """),
-            ["n(3)"],
-        )
 
     def test_head_definedness(self):
         """A doubly negated definedness test in a head acts as a constraint."""
