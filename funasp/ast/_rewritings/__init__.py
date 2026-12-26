@@ -8,11 +8,12 @@ ASP program, mirroring the old FASP-node pipeline:
 
 1. Per statement: rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
-   signatures.
+   signatures and the names of constants.
 2. Per statement: unnest intensional functions, rename parser prefixes to the
    configured prefix, rewrite functional equalities into prefixed literals,
    run clingo's statement rewriting, and restore the prefixed literals whose
-   unpooled arity is not intensional.
+   unpooled arity is not intensional. Constants and the parameters of the
+   current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints.
 """
 
@@ -70,8 +71,13 @@ def rewrite_statements(
             context.intensional_functions |= collect_intensional_function_signatures(
                 context, clingo_stmt
             )
+        if isinstance(stmt.original, ast.statements.StatementConst):
+            context.constants.add(stmt.original.name)
         new_statements.append(stmt)
+    context.set_program_parameters(())
     for stmt in new_statements:
+        if isinstance(stmt.original, ast.statements.StatementProgram):
+            context.set_program_parameters(stmt.original.arguments)
         stmt.rewrite(partial(unnest_statement, context))
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))

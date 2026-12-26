@@ -46,7 +46,11 @@ class Control:
         files
             The paths of the files to parse and load.
         """
-        rewrite_ctx = RewriteContext(self.library, self.prefix)
+        rewrite_ctx = RewriteContext(
+            self.library,
+            self.prefix,
+            constants=self.clingo_control.const_map,
+        )
         statements = parse_files(self.library, files)
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -69,7 +73,11 @@ class Control:
         code
             The FASP program text to parse and load.
         """
-        rewrite_ctx = RewriteContext(self.library, self.prefix)
+        rewrite_ctx = RewriteContext(
+            self.library,
+            self.prefix,
+            constants=self.clingo_control.const_map,
+        )
         statements = parse_string(self.library, code)
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
