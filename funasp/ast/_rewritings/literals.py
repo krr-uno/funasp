@@ -16,8 +16,8 @@ from clingo_funasp.symbol import Symbol
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
-    TermTransformer,
-    make_equation,
+    RewritingException,
+    SemanticError,
     replace_term,
 )
 from funasp.util.iterables import map_none
@@ -156,6 +156,20 @@ class UnnestFunctionsInLiteralsTransformer:
         """Unnest intensional functions inside a symbolic literal."""
         return node.transform(self.lib, self.unnest, outer=True, sign=node.sign)
 
+    def _negated_literal_error(
+        self, location: Location, node: object
+    ) -> RewritingException:
+        """Return the error for a function in a negated literal that is not allowed."""
+        return RewritingException(
+            [
+                SemanticError(
+                    location,
+                    "intensional functions are not allowed in negated literals of "
+                    f"set aggregates, choices and head aggregates: '{node}'",
+                )
+            ]
+        )
+
     def _flip_equality(
         self,
         node: ast.literals.LiteralComparison,
@@ -194,11 +208,18 @@ class UnnestFunctionsInLiteralsTransformer:
             if not self.unnest_left_guard_equality:
                 outer_left = True
 
+        unnested = len(self.unnested_functions)
         left = self.unnest(node.left, outer_left, sign=sign)
         right = map_none(
             lambda rg: rg.transform(self.lib, self.unnest, outer=False, sign=sign),
             node.right,
         )
+        if (
+            not self.allowed_in_negated_literals
+            and node.sign == ast.literals.Sign.Single
+            and len(self.unnested_functions) > unnested
+        ):
+            raise self._negated_literal_error(node.location, node)
         update = {}
         if left is not None:
             update["left"] = left
@@ -224,13 +245,11 @@ class UnnestFunctionsInLiteralsTransformer:
             if outer and depth <= 0:
                 return False
             if self._is_intensional_term(term):
-                if (
-                    not self.allowed_in_negated_literals
-                    and sign == ast.literals.Sign.Single
-                ):
-                    raise RuntimeError(
-                        f"Intensional functions are not allowed in negated literals in conditions of aggregates and conditional literals. Found '{str(node)}' at {node.location}."
-                    )
+                if not self.allowed_in_negated_literals and sign in {
+                    ast.literals.Sign.Single,
+                    ast.literals.Sign.Double,
+                }:
+                    raise self._negated_literal_error(node.location, node)
                 return True
             return False
 

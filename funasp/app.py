@@ -14,6 +14,9 @@ from funasp.control import Control
 from funasp.core import Library
 from funasp.util.ast import ParsingException, RewritingException
 
+#: The exit code if parsing or rewriting fails, as in clingo.
+PARSING_OR_REWRITING_FAILED = 65
+
 
 class FaspApp(App):
     def __init__(self, library: Library, clingo_options: Sequence[str]) -> None:
@@ -78,6 +81,11 @@ class FaspApp(App):
             raise e  # pragma: no cover
         self._control.main()
 
+    @property
+    def has_errors(self) -> bool:
+        """Return whether parsing or rewriting failed."""
+        return bool(self._errors)
+
     def report_error_summary(self) -> None:
         """Print a short summary for parsing or rewriting failures."""
         if any(isinstance(error, ParsingException) for error in self._errors):
@@ -118,6 +126,11 @@ def fasp_main(
         Command line options to pass to the application.
     raise_errors
         If True, raise exceptions on errors instead of printing them.
+
+    Returns
+    -------
+    int
+        The exit code of clingo, or 65 if parsing or rewriting failed.
     """
     colorama_init(autoreset=True)
     if options is None:  # pragma: no cover
@@ -127,7 +140,7 @@ def fasp_main(
     try:
         result = clingo_main(library.library, options, app)
         app.report_error_summary()
-        return result
+        return PARSING_OR_REWRITING_FAILED if app.has_errors else result
     except Exception:  # pragma: no cover
         if raise_errors:
             raise

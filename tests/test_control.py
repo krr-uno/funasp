@@ -46,6 +46,11 @@ class TestControl(unittest.TestCase):
             with self.subTest(f"{i}: {file_names}"):
                 self.assert_models(example.files, example.models)
 
+    def test_no_rewritten_program(self):
+        """The rewritten program is only available after parsing."""
+        with self.assertRaisesRegex(ValueError, "No program has been parsed yet"):
+            Control(self.library).get_rewritten_program()
+
     def test_undefined_operation_fun(self):
         """Test unsafe.
 

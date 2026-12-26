@@ -3,6 +3,7 @@ from typing import Sequence
 from clingo_funasp import solve
 from clingo_funasp.symbol import Symbol, SymbolType
 
+from funasp.core import is_auxiliary_name
 from funasp.symbol import FunctionSymbol
 
 
@@ -38,6 +39,8 @@ class Model:
         """
         Return the list of atoms, terms, or CSP assignments in the model.
 
+        Function atoms and auxiliary atoms added by the rewriting are left out.
+
         Parameters
         ----------
         atoms
@@ -60,7 +63,9 @@ class Model:
             symbol
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type != SymbolType.Function
-            or not symbol.name.startswith(self.prefix)
+            or not (
+                symbol.name.startswith(self.prefix) or is_auxiliary_name(symbol.name)
+            )
         ]
 
     def function_symbols(
@@ -76,6 +81,7 @@ class Model:
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
             and symbol.name.startswith(self.prefix)
+            and not is_auxiliary_name(symbol.name)
         ]
 
     def to_str(self, *, ordered: bool = False) -> str:

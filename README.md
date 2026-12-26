@@ -100,6 +100,13 @@ block(B) :- on(B,0)=_.                                  % on(B,0) is defined
 orphan(X) :- person(X), not father(X)=_, not mother(X)=_.
 ```
 
+A negated literal holds if one of its functions is undefined. This is also the
+case in the conditions of aggregates, choices and conditional literals:
+
+```prolog
+n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a father too
+```
+
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)

@@ -150,8 +150,10 @@ class StatementUnnestTransformer:
             literal, comparisons = unnest_functions(
                 self.lib, node.literal, self.intensional_functions, var_gen
             )
-            if not comparisons:
+            if literal is None:
                 return None
+            if not comparisons:
+                return node.update(self.lib, literal=literal)
 
             assert isinstance(
                 literal,
@@ -470,11 +472,13 @@ class StatementUnnestTransformer:
         are_new_body_literals = False
 
         for lit in node.body:
-            # Conditional literals and aggregates have local variables, so they are
-            # rewritten as in rule bodies.
+            # Conditional literals and aggregates have local variables, and negated
+            # literals hold for undefined functions, so they are rewritten as in
+            # rule bodies.
             new_lit = (
                 transformer.unnest(lit)
                 if isinstance(lit, ast.body.BodySimpleLiteral)
+                and lit.literal.sign != ast.literals.Sign.Single
                 else self._rewrite_literal(lit, var_gen)
             )
             if new_lit is None:
