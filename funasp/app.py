@@ -138,7 +138,7 @@ def fasp_main(
 def main(options: Sequence[str] = ()) -> int:
     """Create the shared library wrapper and run the CLI application."""
 
-    def logger(ty: core.MessageType, message: str) -> None:
+    def logger(ty: core.MessageCode, message: str) -> None:
         """Forward clingo log messages to standard error."""
         sys.stderr.write(message + "\n")
 

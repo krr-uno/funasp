@@ -7,97 +7,56 @@ Currently this hosts :class:`Library`, a wrapper around the clingo
 carries the ``processing_statement`` text used in error reports.
 """
 
-import argparse
 import typing
-from collections.abc import Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library as ClingoLibrary
-from clingo_funasp.core import Logger as ClingoLogger
-from clingo_funasp.core import MessageType
+from clingo_funasp.core import Logger, Message, MessageCode, Note
 
-_INFO_TYPES = {
-    "atom-undefined": MessageType.AtomUndefined,
-    "file-included": MessageType.FileIncluded,
-    "global-variable": MessageType.GlobalVariable,
-    "operation-undefined": MessageType.OperationUndefined,
+_PREFIXES = {
+    MessageCode.Trace: "trace",
+    MessageCode.Debug: "debug",
+    MessageCode.Warn: "warning",
+    MessageCode.Error: "error",
 }
 
 
-class Logger(ClingoLogger):
+def format_message(message: Message) -> str:
     """
-    Clingo logger that forwards messages to a callback.
+    Format a message as clingo prints it to standard error.
 
-    At most ``message_limit`` messages are reported. As in clingo's default
-    logger, errors are always reported and, like trace and debug messages, do
-    not count towards the limit.
-
-    Clingo applies ``--log-level`` and ``--info`` only to messages of the
-    control object. This logger applies them to all messages, so that they also
-    select the ones reported while parsing and rewriting.
+    The first line has the form ``<location>: <type>: <text>`` and is followed
+    by one ``<location>: note: <text>`` per note. Missing locations are omitted.
     """
-
-    def __init__(
-        self, callback: typing.Callable[[MessageType, str], None], message_limit: int
-    ) -> None:
-        """Initialize the logger with its callback and message limit."""
-        super().__init__()
-        self._callback = callback
-        self._remaining = message_limit
-        self._level = MessageType.Info
-        self._disabled: set[MessageType] = set()
-
-    def configure(self, options: Sequence[str]) -> None:
-        """
-        Apply the options ``--log-level`` and ``--info`` (``-W``).
-
-        All other options are ignored. The options must be valid, which holds
-        if clingo accepted them.
-        """
-        parser = argparse.ArgumentParser(add_help=False)
-        parser.add_argument("--log-level", type=str.capitalize)
-        parser.add_argument("-W", "--info", type=str.lower, action="append", default=[])
-        args, _ = parser.parse_known_args(options)
-        if args.log_level is not None:
-            self._level = MessageType[args.log_level]
-        for value in args.info:
-            if value == "all":
-                self._disabled.clear()
-            elif value == "none":
-                self._disabled.update(_INFO_TYPES.values())
-            elif value.startswith("no-"):
-                self._disabled.add(_INFO_TYPES[value[3:]])
-            else:
-                self._disabled.discard(_INFO_TYPES[value])
-
-    def check(self, message_type: MessageType) -> bool:
-        """Decide whether to report a message (clingo never asks for errors)."""
-        if message_type < self._level or message_type in self._disabled:
-            return False
-        if message_type < MessageType.Info:
-            return True
-        if self._remaining <= 0:
-            return False
-        self._remaining -= 1
-        return True
-
-    def log(self, message_type: MessageType, message: str) -> None:
-        """Forward the message to the callback."""
-        self._callback(message_type, message)
+    items = [(message.location, _PREFIXES.get(message.code, "info"), message.text)]
+    items.extend((note.location, "note", note.text) for note in message.notes)
+    return "\n".join(
+        f"{prefix}: {text}" if location is None else f"{location}: {prefix}: {text}"
+        for location, prefix, text in items
+    )
 
 
 class Library:
+    """
+    Wrapper around the clingo library that captures and normalizes messages.
+
+    The callback ``logger`` receives the code and the formatted text of each
+    reported message. At most ``message_limit`` info messages and warnings are
+    reported (0 for no limit); errors are always reported. The options
+    ``--log-level``, ``--info`` and ``--message-limit`` of a control configure
+    the clingo logger of the library, which all clingo objects share.
+    """
 
     def __init__(
         self,
         *,
         shared: bool = True,
         slotted: bool = True,
-        logger: typing.Callable[[MessageType, str], None] | None = None,
+        logger: typing.Callable[[MessageCode, str], None] | None = None,
         message_limit: int = 25,
     ) -> None:
         """Initialize the clingo library wrapper and its message handling state."""
-        self.error_messages: list[tuple[MessageType, str]] = []
+        self.error_messages: list[Message] = []
         self.last_error_reported = 0
         self.shared = shared
         self.slotted = slotted
@@ -129,43 +88,42 @@ class Library:
     #         self.original_statements[file] = []
     #     self.original_statements[file].append(statement)
 
-    def handle_log_message(self, msg_type: MessageType, message: str) -> None:
+    def handle_log_message(self, message: Message) -> None:
         """Capture, normalize, and optionally forward messages emitted by clingo."""
-        self.error_messages.append((msg_type, message))
-        new_message = self.normalize_log_message(msg_type, message)
+        self.error_messages.append(message)
+        new_message = self.normalize_log_message(message)
         if (
             new_message
             and self.logger is not None
             and (
                 not self.ignore_info
-                or msg_type not in {MessageType.Info, MessageType.OperationUndefined}
+                or message.code
+                not in {MessageCode.Info, MessageCode.OperationUndefined}
             )
         ):  # pragma: no cover
-            self.logger(msg_type, new_message)
+            self.logger(message.code, format_message(new_message))
 
-    def normalize_log_message(self, msg_type: MessageType, message: str) -> str | None:
+    def normalize_log_message(self, message: Message) -> Message | None:
         """Normalize selected clingo messages for FASP-specific reporting."""
-        if "unsafe variable" in message:
-            lines = message.split("\n")
-            if self._processing_statement is None:  # pragma: no cover
-                lines[0] = lines[0][9:-3]
-                lines.pop(1)
-            else:
-                lines[1] = f"  {self._processing_statement}"
-            message = "\n".join(lines)
-        elif (
-            "operation undefined" in message and self._processing_statement is not None
-        ):
-            lines = message.split("\n")
-            lines[0] = lines[0][:-1] + " in:"
-            lines.insert(1, f"  {self._processing_statement}")
-            lines.insert(2, "note: the following operations are undefined:")
-            message = "\n".join(lines)
-        elif "undefined predicate F" in message:
-            if message.startswith("<functional>:0:0-0:"):
+        statement = self._processing_statement
+        if message.text.startswith("unsafe variables in:"):
+            if statement is None:  # pragma: no cover
+                return message._replace(text="unsafe variables")
+            return message._replace(text=f"unsafe variables in:\n  {statement}")
+        if message.text.startswith("operation undefined:") and statement is not None:
+            _, _, operations = message.text.partition("\n")
+            note = Note(f"the following operations are undefined:\n{operations}")
+            return message._replace(
+                text=f"operation undefined in:\n  {statement}",
+                notes=(note, *message.notes),
+            )
+        if message.text.startswith("undefined predicate F"):
+            if str(message.location) == "<functional>:0:0-0":
                 return None
-            message = message.replace(
-                "undefined predicate F", "undefined intensional function "
+            return message._replace(
+                text=message.text.replace(
+                    "undefined predicate F", "undefined intensional function "
+                )
             )
         return message
 

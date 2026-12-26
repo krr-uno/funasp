@@ -7,19 +7,6 @@ from clingo_funasp import core
 from clingo_funasp.core import Library
 
 
-class ListLogger(core.Logger):
-    """Logger that collects messages in a list."""
-
-    def __init__(self, messages):
-        """Initialize the logger with the list to fill."""
-        super().__init__()
-        self.messages = messages
-
-    def log(self, message_type, message):
-        """Store the message."""
-        self.messages.append((message_type, message))
-
-
 class TestRewrite(unittest.TestCase):
 
     def setUp(self):
@@ -50,7 +37,9 @@ class TestRewrite(unittest.TestCase):
                 zip(statements[1:], prerewrite_expected_head_types)
             ):
                 self.assertIsInstance(
-                    statement, ast.statements.StatementRule, f"Statement {i} is not a rule"
+                    statement,
+                    ast.statements.StatementRule,
+                    f"Statement {i} is not a rule",
                 )
                 self.assertIsInstance(
                     statement.head,
@@ -73,7 +62,9 @@ class TestRewrite(unittest.TestCase):
                 statements[1:], expected_head_types
             ):
                 self.assertIsInstance(
-                    statement, ast.statements.StatementRule, f"Statement {i} is not a rule"
+                    statement,
+                    ast.statements.StatementRule,
+                    f"Statement {i} is not a rule",
                 )
                 self.assertIsInstance(
                     statement.head,
@@ -144,7 +135,7 @@ class TestRewrite(unittest.TestCase):
         """
         errors = []
         library = Library()
-        logger = ListLogger(errors)
+        logger = core.Logger(errors.append)
         rewrite_context = ast.RewriteContext(library, logger)
         statement = ast.parse_statement(library, program, logger)
         self.assertIsInstance(statement, ast.statements.StatementRule)
@@ -153,14 +144,13 @@ class TestRewrite(unittest.TestCase):
             result = ast.rewrite_statement(rewrite_context, statement)
         self.assertEqual(len(errors), 1)
         self.assertEqual(
-            errors[0],
+            (str(errors[0].location), *errors[0]._replace(location=None)),
             (
-                core.MessageType.Error,
-                textwrap.dedent("""\
-            <string>:1:9-19: error: unsafe variables in:
-              a(X) :- b.
-            note: the following variables are unsafe:
-              X"""),
+                "<string>:1:9-19",
+                core.MessageCode.Error,
+                "unsafe variables in:\n  a(X) :- b.",
+                None,
+                (core.Note("the following variables are unsafe:\n  X"),),
             ),
         )
 
@@ -168,7 +158,7 @@ class TestRewrite(unittest.TestCase):
         """Test safety 2."""
         errors = []
         library = Library()
-        logger = ListLogger(errors)
+        logger = core.Logger(errors.append)
         rewrite_context = ast.RewriteContext(library, logger)
         program = """\
         p(Y) :- b(X); 5*Y+7=X*X.
@@ -189,14 +179,13 @@ class TestRewrite(unittest.TestCase):
             ast.rewrite_statement(rewrite_context, statement)
         self.assertEqual(len(errors), 1)
         self.assertEqual(
-            errors[0],
+            (str(errors[0].location), *errors[0]._replace(location=None)),
             (
-                core.MessageType.Error,
-                textwrap.dedent("""\
-            <string>:1:9-33: error: unsafe variables in:
-              p(Y) :- b(X); 0*Y+7=X*X.
-            note: the following variables are unsafe:
-              Y"""),
+                "<string>:1:9-33",
+                core.MessageCode.Error,
+                "unsafe variables in:\n  p(Y) :- b(X); 0*Y+7=X*X.",
+                None,
+                (core.Note("the following variables are unsafe:\n  Y"),),
             ),
         )
 

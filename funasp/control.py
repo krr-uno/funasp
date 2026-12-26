@@ -31,8 +31,6 @@ class Control:
         self.clingo_control = clingo_control or clingo_funasp.control.Control(
             library.library, options, logger=library.clingo_logger
         )
-        # Clingo has validated the options at this point.
-        library.clingo_logger.configure(options)
         self.prefix = prefix
         self._rewritten_program: Optional[str]
         self._result: Optional[clingo_funasp.solve.SolveResult] = None

@@ -1,39 +1,21 @@
-import re
 from typing import Sequence
 
 from clingo_funasp import ast
-from clingo_funasp.core import Library, Location, MessageType, Position
+from clingo_funasp.core import Library, Location, Message, Position
 
 from funasp import core
 from funasp.util.ast import ParsingException, SyntacticError
 
 from ._core import Statement
 
-# Errors for strings use an angle-bracketed name (`<string>:1:2-3: error: ...`)
-# while errors for files use the plain file name (`file.lp:1:2-3: error: ...`).
-_PARSING_ERROR_RE = r"(?:<(?P<bracketed>.*?)>|(?P<file>.*?)):(?P<line>\d+):(?P<col_start>\d+)-(?P<col_end>\d+): error: (?P<msg>.*)"
-_PARSING_ERROR_PATTERN = re.compile(_PARSING_ERROR_RE)
 
-
-def _process_error(
-    library: Library, message: tuple[MessageType, str]
-) -> SyntacticError:
-    """Convert a clingo parsing error message tuple into a SyntacticError."""
-    match = _PARSING_ERROR_PATTERN.match(message[1])
-    if not match:  # pragma: no cover
+def _process_error(library: Library, message: Message) -> SyntacticError:
+    """Convert a clingo parsing error message into a SyntacticError."""
+    location = message.location
+    if location is None:  # pragma: no cover
         position = Position(library, "<unknown>", 0, 0)
         location = Location(position, position)
-        msg = message[1]
-    else:
-        file = match["bracketed"] if match["bracketed"] is not None else match["file"]
-        msg = match["msg"]
-        start = Position(library, file, int(match["line"]), int(match["col_start"]))
-        end = Position(library, file, int(match["line"]), int(match["col_end"]))
-        location = Location(start, end)
-    return SyntacticError(
-        location,
-        msg,
-    )
+    return SyntacticError(location, message.text)
 
 
 def parse_string(library: core.Library, code: str) -> list[Statement]:

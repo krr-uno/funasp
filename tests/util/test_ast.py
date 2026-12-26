@@ -239,8 +239,8 @@ class TestParseString(unittest.TestCase):
             [
                 SyntacticError(
                     location=Location(
-                        Position(self.lib.library, "string", 3, 13),
-                        Position(self.lib.library, "string", 3, 14),
+                        Position(self.lib.library, "<string>", 3, 13),
+                        Position(self.lib.library, "<string>", 3, 14),
                     ),
                     message="expected one of ':-' '.' but got <identifier>",
                     information=None,
@@ -256,8 +256,8 @@ class TestParseString(unittest.TestCase):
             [
                 SyntacticError(
                     location=Location(
-                        Position(self.lib.library, "string", 2, 15),
-                        Position(self.lib.library, "string", 2, 16),
+                        Position(self.lib.library, "<string>", 2, 15),
+                        Position(self.lib.library, "<string>", 2, 16),
                     ),
                     message="expected one of ':-' '.' but got <identifier>",
                     information=None,
@@ -275,16 +275,16 @@ class TestParseString(unittest.TestCase):
             [
                 SyntacticError(
                     location=Location(
-                        Position(self.lib.library, "string", 2, 15),
-                        Position(self.lib.library, "string", 2, 16),
+                        Position(self.lib.library, "<string>", 2, 15),
+                        Position(self.lib.library, "<string>", 2, 16),
                     ),
                     message="expected one of ':-' '.' but got <identifier>",
                     information=None,
                 ),
                 SyntacticError(
                     location=Location(
-                        Position(self.lib.library, "string", 4, 13),
-                        Position(self.lib.library, "string", 4, 14),
+                        Position(self.lib.library, "<string>", 4, 13),
+                        Position(self.lib.library, "<string>", 4, 14),
                     ),
                     message="expected one of ':-' '.' but got <identifier>",
                     information=None,
