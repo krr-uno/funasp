@@ -193,3 +193,15 @@ class TestControl(unittest.TestCase):
             [""],
             allow_errors=True,
         )
+
+    def test_app_disjunction(self):
+        """Test that functions in disjunctions are reported without a traceback."""
+        out, err = self.execute_app([TEST_EXAMPLES_PATH / "disjunction_function.lp"])
+        self.assertIn(
+            "disjunction_function.lp:2:1-8: error: intensional functions are not "
+            "allowed in disjunctions",
+            err,
+        )
+        self.assertIn("rewriting failed", err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("Answer", out)

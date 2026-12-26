@@ -22,7 +22,12 @@ from funasp.ast._rewritings.literals import (
     unnest_functions,
 )
 from funasp.ast._rewritings.types import SymbolSignature
-from funasp.util.ast import FreshVariableGenerator, make_equation
+from funasp.util.ast import (
+    FreshVariableGenerator,
+    RewritingException,
+    SemanticError,
+    make_equation,
+)
 from funasp.util.iterables import map_none
 
 
@@ -359,46 +364,38 @@ class StatementUnnestTransformer:
     @_rewrite_literal.register
     def _(
         self, node: ast.head.HeadDisjunction, var_gen: FreshVariableGenerator
-    ) -> ast.head.HeadDisjunction | None:
+    ) -> None:
         """
-        Rewrite the disjuncts of a disjunctive head.
+        Reject intensional functions in a disjunctive head.
 
-        Plain disjuncts are treated like simple heads: their comparisons go to
-        the rule body. Conditional disjuncts keep them in their own condition.
+        This includes the conditions of its elements. A conditional literal in
+        the head is a disjunction too, even if it is the only element.
         """
-        elements = map_none(
-            lambda elem: (
-                self._rewrite_literal(elem, var_gen)
-                if isinstance(elem, ast.head.HeadConditionalLiteral)
-                else self.head_literal_transformer.unnest(elem)
-            ),
-            node.elements,
-        )
-        return node.update(self.lib, elements=elements) if elements else None
-
-    @_rewrite_literal.register
-    def _(
-        self, node: ast.head.HeadConditionalLiteral, var_gen: FreshVariableGenerator
-    ) -> ast.head.HeadConditionalLiteral | None:
-        """Rewrite a conditional disjunct, keeping its comparisons in its condition."""
-        transformer = UnnestFunctionsInLiteralsTransformer(
-            self.lib,
-            self.intensional_functions,
-            var_gen,
-            unnest_left_guard_equality=True,
-            allowed_in_negated_literals=False,
-        )
-        update: dict[str, Any] = {}
-        literal = transformer.unnest(node.literal)
-        if literal is not None:
-            update["literal"] = literal
-        # Equalities in the condition stay in place, as in any other condition.
-        transformer.unnest_left_guard_equality = False
-        condition = map_none(transformer.unnest, node.condition)
-        comparisons = transformer.pop_all_unnested_functions()
-        if condition or comparisons:
-            update["condition"] = [*(condition or node.condition), *comparisons]
-        return node.update(self.lib, **update) if update else None
+        errors: List[SemanticError] = []
+        for element in node.elements:
+            literals = (
+                [element.literal, *element.condition]
+                if isinstance(element, ast.head.HeadConditionalLiteral)
+                else [element]
+            )
+            for literal in literals:
+                _, comparisons = unnest_functions(
+                    self.lib,
+                    literal,
+                    self.intensional_functions,
+                    var_gen,
+                    unnest_left_guard_equality=True,
+                )
+                errors.extend(
+                    SemanticError(
+                        comparison.location,
+                        "intensional functions are not allowed in disjunctions or "
+                        f"conditional literals in rule heads: '{comparison.left}'",
+                    )
+                    for comparison in comparisons
+                )
+        if errors:
+            raise RewritingException(errors)
 
     @singledispatchmethod
     def _rewrite(

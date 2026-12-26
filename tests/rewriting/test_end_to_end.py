@@ -105,27 +105,12 @@ class TestEndToEnd(unittest.TestCase):
                 self.assertCountEqual(self.get_models(program), expected)
 
     def test_nested_function_scopes(self):
-        """Functions in disjunctions, conditional literals and set-aggregate guards.
+        """Functions in conditional literals and set-aggregate guards.
 
-        Covers items A1 to A3 of the bug report of 2026-07-03.
+        Covers items A2 and A3 of the bug report of 2026-07-03. Functions in
+        disjunctions (A1) are rejected.
         """
         cases = {
-            "disjunction": (
-                "f(a) := 1. p(f(a)) | q.",
-                ["p(1)\nf(a)=1", "q\nf(a)=1"],
-            ),
-            "disjunction, undefined function": (
-                "{ f(a) := 1 }. p(f(a)) | q.",
-                ["", "p(1)\nf(a)=1", "q\nf(a)=1"],
-            ),
-            "conditional disjunct": (
-                "f(1) := 3. f(2) := 4. d(1..2). p(f(X)) : d(X) | q.",
-                [
-                    "d(1) d(2) p(3)\nf(1)=3 f(2)=4",
-                    "d(1) d(2) p(4)\nf(1)=3 f(2)=4",
-                    "d(1) d(2) q\nf(1)=3 f(2)=4",
-                ],
-            ),
             "conditional literal": (
                 """
                 q(1). q(2). f(1) := 3. f(2) := 4. p(3). { p(4) }.
