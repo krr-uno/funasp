@@ -28,6 +28,15 @@ _Aggregate = (
     | ast.head.HeadSetAggregate
 )
 
+#: The attributes of a directive in which a pool stands for several directives.
+_DIRECTIVES: dict[Any, tuple[str, ...]] = {
+    ast.statements.StatementEdge: (),
+    ast.statements.StatementExternal: ("atom", "external_type"),
+    ast.statements.StatementHeuristic: ("atom", "weight", "priority", "modifier"),
+    ast.statements.StatementProject: ("atom",),
+    ast.statements.StatementShow: ("term",),
+}
+
 _Simple = ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral
 
 
@@ -114,23 +123,37 @@ def expand_pools(
     expander = _PoolExpander(context)
     if isinstance(statement, ast.statements.StatementOptimize):
         return [expander.expand_elements(statement)]
+    heads: list[dict[str, Any]]
     if isinstance(statement, ast.statements.StatementRule):
-        name = "head"
-        heads = expander.expand_part(statement.head)
+        heads = [{"head": head} for head in expander.expand_part(statement.head)]
     elif isinstance(statement, ast.statements.StatementWeakConstraint):
-        name = "tuple"
-        heads = expander.expand(statement.tuple)
+        heads = [{"tuple": tuple_} for tuple_ in expander.expand(statement.tuple)]
+    elif isinstance(statement, tuple(_DIRECTIVES)):
+        names = [
+            name
+            for name in _DIRECTIVES[type(statement)]
+            if getattr(statement, name) is not None
+        ]
+        heads = [
+            dict(zip(names, terms))
+            for terms in product(
+                *(expander.expand(getattr(statement, name)) for name in names)
+            )
+        ]
+        if isinstance(statement, ast.statements.StatementEdge):
+            edges = [new for edge in statement.pool for new in expander.expand(edge)]
+            heads = [{"pool": edges}]
     else:
         return [statement]
+    # The checks above ensure that the statement has a body.
+    node: Any = statement
     body: list[list[list[Any]]] = []
-    for literal in statement.body:
+    for literal in node.body:
         if isinstance(literal, ast.body.BodyConditionalLiteral):
             body.append([expander.expand(literal)])
         else:
             body.append([[new] for new in expander.expand_part(literal)])
     return [
-        statement.update(
-            context.lib.library, **{name: head}, body=list(chain(*combination))
-        )
+        node.update(context.lib.library, **head, body=list(chain(*combination)))
         for head, *combination in product(heads, *body)
     ]
