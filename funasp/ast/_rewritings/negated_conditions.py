@@ -7,7 +7,7 @@ value is not in ``p``. Inside a condition it cannot be unnested in place: in
 condition cannot contain a nested conditional literal. Hence, the literal is
 replaced by ``not AUXi(X)``, where the auxiliary rule ``AUXi(X) :- p(f(X)).``
 contains it positively. Doubly negated literals are treated in the same way,
-also directly in a rule or in the body of a weak constraint: ``not not p(f(X))``
+also directly in a rule or in the body of a weak constraint or directive: ``not not p(f(X))``
 becomes ``not not AUXi(X)``. Unnesting it in place would leave the variable for
 the value of ``f(X)`` unsafe. (Singly negated body literals are turned into
 conditional literals instead.)
@@ -58,6 +58,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
+from funasp.ast._rewritings.types import StatementWithBody
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
@@ -540,10 +541,7 @@ class _ConditionLifter:
             rewritten = self._rewrite_node(statement, [])
             assert isinstance(rewritten, ast.statements.StatementOptimize)
             return rewritten
-        if not isinstance(
-            statement,
-            ast.statements.StatementRule | ast.statements.StatementWeakConstraint,
-        ):
+        if not isinstance(statement, StatementWithBody):
             return statement
         body = list(statement.body)
         update: dict[str, Any] = {}

@@ -513,13 +513,110 @@ class StatementUnnestTransformer:
 
         return node.update(self.lib, **update)
 
+    # Directives
+    def _rewrite_directive[
+        D: (
+            ast.statements.StatementEdge,
+            ast.statements.StatementExternal,
+            ast.statements.StatementHeuristic,
+            ast.statements.StatementProject,
+            ast.statements.StatementShow,
+        )
+    ](
+        self,
+        node: D,
+        var_gen: FreshVariableGenerator,
+        terms: dict[str, Any],
+    ) -> D:
+        """
+        Rewrite the body of a directive and add the equations for its terms.
+
+        The terms are the attributes in which functions have been unnested, with
+        ``None`` for the ones that are unchanged.
+        """
+        update = {name: term for name, term in terms.items() if term is not None}
+        rewritten = [self._rewrite_literal(literal, var_gen) for literal in node.body]
+        if not update and not any(rewritten):
+            return node
+        body: List[ast.body.BodyLiteral] = [
+            new or old for new, old in zip(rewritten, node.body)
+        ]
+        update["body"] = [*body, *self._pop_generated_body_literals()]
+        return node.update(self.lib, **update)
+
+    @_rewrite.register
+    def _(
+        self, node: ast.statements.StatementShow, var_gen: FreshVariableGenerator
+    ) -> ast.statements.StatementShow:
+        """Rewrite ``#show p(f) : q.`` into ``#show p(FUN) : q, f = FUN.``"""
+        unnest = self.head_literal_transformer.unnest
+        return self._rewrite_directive(
+            node, var_gen, {"term": unnest(node.term, outer=False)}
+        )
+
+    @_rewrite.register
+    def _(
+        self, node: ast.statements.StatementProject, var_gen: FreshVariableGenerator
+    ) -> ast.statements.StatementProject:
+        """Rewrite the atom and body of a ``#project`` directive."""
+        unnest = self.head_literal_transformer.unnest
+        return self._rewrite_directive(node, var_gen, {"atom": unnest(node.atom)})
+
+    @_rewrite.register
+    def _(
+        self, node: ast.statements.StatementExternal, var_gen: FreshVariableGenerator
+    ) -> ast.statements.StatementExternal:
+        """Rewrite the atom, body and truth value of an ``#external`` directive."""
+        unnest = self.head_literal_transformer.unnest
+        terms = {"atom": unnest(node.atom)}
+        if node.external_type is not None:
+            terms["external_type"] = unnest(node.external_type, outer=False)
+        return self._rewrite_directive(node, var_gen, terms)
+
+    @_rewrite.register
+    def _(
+        self, node: ast.statements.StatementHeuristic, var_gen: FreshVariableGenerator
+    ) -> ast.statements.StatementHeuristic:
+        """Rewrite the atom, body and modifiers of a ``#heuristic`` directive."""
+        unnest = self.head_literal_transformer.unnest
+        terms = {
+            "atom": unnest(node.atom),
+            "weight": unnest(node.weight, outer=False),
+            "modifier": unnest(node.modifier, outer=False),
+        }
+        if node.priority is not None:
+            terms["priority"] = unnest(node.priority, outer=False)
+        return self._rewrite_directive(node, var_gen, terms)
+
+    @_rewrite.register
+    def _(
+        self, node: ast.statements.StatementEdge, var_gen: FreshVariableGenerator
+    ) -> ast.statements.StatementEdge:
+        """Rewrite the vertices and body of an ``#edge`` directive."""
+        unnest = self.head_literal_transformer.unnest
+        pool = map_none(
+            lambda edge: edge.transform(self.lib, unnest, outer=False), node.pool
+        )
+        return self._rewrite_directive(node, var_gen, {"pool": pool})
+
 
 def unnest_statement(
     context: RewriteContext,
     statement: ast.statements.Statement,
-) -> ast.statements.Statement:
-    """Unnest intensional functions in a single statement."""
+) -> list[ast.statements.Statement]:
+    """
+    Unnest intensional functions in a single statement.
+
+    As in clingo, ``#edge (a,b;c,d).`` abbreviates one directive for each edge,
+    so an undefined function in one edge does not affect the others.
+    """
     transformer = StatementUnnestTransformer(
         context.lib.library, context.intensional_functions
     )
-    return transformer.transform_statement(statement)
+    statements: list[ast.statements.Statement] = [statement]
+    if isinstance(statement, ast.statements.StatementEdge) and len(statement.pool) > 1:
+        statements = [
+            statement.update(context.lib.library, pool=[edge])
+            for edge in statement.pool
+        ]
+    return [transformer.transform_statement(stmt) for stmt in statements]
