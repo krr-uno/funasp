@@ -402,6 +402,8 @@ TERM_OR_ARGTUPLE_T = TypeVar(
     "TERM_OR_ARGTUPLE_T",
     ast.terms.TermOrProjection,
     ast.terms.ArgumentTuple,
+    ast.terms.FormatFieldLiteral,
+    ast.terms.FormatFieldExpression,
 )
 
 
@@ -516,6 +518,24 @@ class TermTransformer[T2: ast.terms.TermOrProjection, **P]:
             return new_term
 
         return term.transform(self.library, self._apply, depth + 1, *args, **kwargs)
+
+    @_apply.register(ast.terms.FormatFieldLiteral)
+    def _(
+        self, term: ast.terms.FormatFieldLiteral, depth: int, *args: Any, **kwargs: Any
+    ) -> None:
+        """Leave the text of a format string unchanged."""
+        return None
+
+    @_apply.register(ast.terms.FormatFieldExpression)
+    def _(
+        self,
+        term: ast.terms.FormatFieldExpression,
+        depth: int,
+        *args: Any,
+        **kwargs: Any,
+    ) -> ast.terms.FormatFieldExpression | None:
+        """Transform the term in a replacement field of a format string."""
+        return term.transform(self.library, self._apply, depth, *args, **kwargs)
 
     @_apply.register(ast.terms.ArgumentTuple)
     def _(
