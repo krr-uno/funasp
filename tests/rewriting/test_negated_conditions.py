@@ -156,15 +156,14 @@ class TestNegatedConditions(unittest.TestCase):
                     self.assertEqual(values, expected)
 
     def test_conditional_literals(self):
-        """Main literals skip undefined functions and arithmetic, except in equations."""
+        """Main literals fail for undefined functions but skip undefined arithmetic."""
         facts = "q(1). q(a). f(1) := 2. p(2)."
         for literal, expected in (
-            ("p(f(X))", True),
-            ("p(X+1)", True),
-            ("f(X) != 5", True),
-            ("p(f(X)+1)", False),
+            ("p(f(X))", False),
+            ("f(X) != 5", False),
             ("f(X) = 2", False),
             ("f(X) = _", False),
+            ("p(X+1)", True),
         ):
             with self.subTest(literal=literal):
                 models = self.models(f"{facts} ok :- {literal} : q(X). #show ok/0.")

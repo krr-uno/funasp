@@ -26,6 +26,7 @@ from funasp.util.ast import (
     FreshVariableGenerator,
     RewritingException,
     SemanticError,
+    make_equation,
 )
 from funasp.util.iterables import map_none
 
@@ -62,6 +63,7 @@ class StatementUnnestTransformer:
         self.body_literal_transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib, self.intensional_functions, var_gen
         )
+        self.definedness_literals: List[ast.body.BodyConditionalLiteral] = []
         return self._rewrite(node, var_gen)
 
     def _pop_generated_body_literals(self) -> List[ast.body.BodyLiteral]:
@@ -70,7 +72,55 @@ class StatementUnnestTransformer:
             *self.head_literal_transformer.pop_all_unnested_functions(),
             *self.body_literal_transformer.pop_all_unnested_functions(),
         ]
-        return [ast.body.BodySimpleLiteral(self.lib, comp) for comp in comparisons]
+        definedness = self.definedness_literals
+        self.definedness_literals = []
+        return [
+            *(ast.body.BodySimpleLiteral(self.lib, comp) for comp in comparisons),
+            *definedness,
+        ]
+
+    def _intensional_entries(
+        self, term: ast.terms.TermOrProjection
+    ) -> ast.terms.TermOrProjection:
+        """Drop the entries of a pooled function term that are not intensional."""
+        if not isinstance(term, ast.terms.TermFunction):
+            return term
+        pool = [
+            arguments
+            for arguments in term.pool
+            if SymbolSignature(term.name, len(arguments.arguments))
+            in self.intensional_functions
+        ]
+        return term.update(self.lib, pool=pool)
+
+    def _add_definedness_literals(
+        self,
+        node: ast.body.BodyConditionalLiteral,
+        condition: List[ast.literals.Literal],
+        comparisons: List[ast.literals.LiteralComparison],
+    ) -> None:
+        """
+        Require the functions in the main literal of a conditional literal to be defined.
+
+        For ``p(f(X)) : q(X)`` this records ``f(X) = _ : q(X)``. Comparisons are
+        ordered innermost first, so each one may use the variables of the
+        preceding ones, which therefore belong to its condition.
+        """
+        for i, comparison in enumerate(comparisons):
+            location = comparison.location
+            anonymous = ast.terms.TermVariable(self.lib, location, "_", anonymous=True)
+            function = self._intensional_entries(comparison.left)
+            assert isinstance(function, ast.terms.Term)
+            self.definedness_literals.append(
+                ast.body.BodyConditionalLiteral(
+                    self.lib,
+                    node.location,
+                    make_equation(
+                        self.lib, location, function, anonymous, node.literal.sign
+                    ),
+                    [*condition, *comparisons[:i]],
+                )
+            )
 
     @singledispatchmethod
     def _rewrite_literal[
@@ -129,9 +179,10 @@ class StatementUnnestTransformer:
 
         The comparisons generated for the main literal must stay inside the
         condition because their variables may be local to the conditional
-        literal: ``p(f(X)) : q(X)`` becomes ``p(FUN) : q(X), f(X) = FUN``. Hence, each
-        ``X`` with an undefined ``f(X)`` is skipped, as clingo skips the instances
-        of ``p(X+1) : q(X)`` where ``X+1`` is undefined.
+        literal: ``p(f(X)) : q(X)`` becomes ``p(FUN) : q(X), f(X) = FUN``. On its
+        own, this would hold vacuously where ``f(X)`` is undefined, but an atom
+        over an undefined function is false. Hence, unless the main literal is
+        negated, the functions are additionally required to be defined.
         """
         condition: List[ast.literals.Literal] = []
         condition_comps: List[ast.literals.LiteralComparison] = []
@@ -161,6 +212,8 @@ class StatementUnnestTransformer:
             comp.update(self.lib, sign=ast.literals.Sign.NoSign)
             for comp in literal_comps
         ]
+        if node.literal.sign != ast.literals.Sign.Single:
+            self._add_definedness_literals(node, condition, literal_comps)
         return node.update(
             self.lib,
             literal=literal if literal is not None else node.literal,

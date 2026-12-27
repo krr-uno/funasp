@@ -123,18 +123,18 @@ class TestEndToEnd(unittest.TestCase):
             ),
             "conditional literal, undefined function": (
                 "q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }. r :- p(f(X)) : q(X).",
-                ["p(3) q(1) q(2) r\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
             ),
             "conditional literal, doubly negated": (
                 """
                 q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }.
                 r :- not not p(f(X)) : q(X).
                 """,
-                ["p(3) q(1) q(2) r\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
             ),
-            "conditional literal, recursive": (
+            "conditional literal, no self-support": (
                 "q(1). p(3). f(1) := 3 :- r. r :- p(f(X)) : q(X).",
-                ["p(3) q(1) r\nf(1)=3"],
+                ["p(3) q(1)"],
             ),
             "defined in all cases": (
                 "q(1). q(2). f(1) := 3. { f(2) := 4 }. r :- f(X) = _ : q(X).",
