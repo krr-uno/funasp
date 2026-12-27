@@ -107,3 +107,19 @@ class TestLogger(unittest.TestCase):
         control.parse_string("a :- b.")
         self.assertEqual(control.ground(), GroundResult.Ok)
         self.assertEqual(messages, ["<string>:1:6-7: info: undefined predicate b/0"])
+
+    def test_undefined_function(self):
+        """Undefined functions are reported with their own arity."""
+        messages = []
+        library = Library(logger=lambda _, message: messages.append(message))
+        control = Control(library)
+        control.parse_string("p :- q(1). #show f\\1. #show g\\0.")
+        control.ground()
+        self.assertCountEqual(
+            messages,
+            [
+                "<string>:1:6-10: info: undefined predicate q/1",
+                "<string>:1:12-22: info: undefined intensional function f\\1",
+                "<string>:1:23-33: info: undefined intensional function g\\0",
+            ],
+        )
