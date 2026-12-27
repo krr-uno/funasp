@@ -46,6 +46,17 @@ class TestControl(unittest.TestCase):
             with self.subTest(f"{i}: {file_names}"):
                 self.assert_models(example.files, example.models)
 
+    def test_long_prefix(self):
+        """Function names are printed without the whole prefix."""
+        for prefix in ("G", "Fun", "fun_"):
+            with self.subTest(prefix):
+                control = Control(self.library, ["0"], prefix)
+                control.parse_string("f(1) := 2. g := f(1). p(g).")
+                control.ground()
+                self.assertEqual(
+                    [str(model) for model in control.solve()], ["p(2)\nf(1)=2 g=2"]
+                )
+
     def test_no_rewritten_program(self):
         """The rewritten program is only available after parsing."""
         with self.assertRaisesRegex(ValueError, "No program has been parsed yet"):
