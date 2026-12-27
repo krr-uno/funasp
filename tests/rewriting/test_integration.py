@@ -67,6 +67,18 @@ class TestRewriteStatements(unittest.TestCase):
         )
         self.assertEqual(transformed_str, expected_program)
 
+    def test_aggregate_assignment_pool(self):
+        """An aggregate assignment to a pool assigns each function term."""
+        self.assertTransformEqual(
+            "f(a;X,b) := #sum{ Y : d(X,Y) } :- e(X).",
+            """
+            Ff(a,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            Ff(X,b,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }.
+            """,
+        )
+
     def test_to_asp(self):
         """Test to asp."""
         self.assertTransformEqual(
