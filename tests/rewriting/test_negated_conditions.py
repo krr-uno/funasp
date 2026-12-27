@@ -155,6 +155,21 @@ class TestNegatedConditions(unittest.TestCase):
                     values = set(re.findall(r"s\((\w+)\)", " ".join(models)))
                     self.assertEqual(values, expected)
 
+    def test_conditional_literals(self):
+        """Main literals skip undefined functions and arithmetic, except in equations."""
+        facts = "q(1). q(a). f(1) := 2. p(2)."
+        for literal, expected in (
+            ("p(f(X))", True),
+            ("p(X+1)", True),
+            ("f(X) != 5", True),
+            ("p(f(X)+1)", False),
+            ("f(X) = 2", False),
+            ("f(X) = _", False),
+        ):
+            with self.subTest(literal=literal):
+                models = self.models(f"{facts} ok :- {literal} : q(X). #show ok/0.")
+                self.assertEqual(models, ["ok" if expected else ""])
+
     def test_theory_atoms(self):
         """Theory atoms are left unchanged."""
         statements = parse_string(self.library, "a :- &t(1) { }.")

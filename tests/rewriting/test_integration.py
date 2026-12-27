@@ -63,7 +63,10 @@ class TestRewriteStatements(unittest.TestCase):
         transformed_str = "\n".join(
             str(statement).strip()
             for statement in transformed
-            if not isinstance(statement, ast.statements.StatementProgram | ast.statements.StatementComment)
+            if not isinstance(
+                statement,
+                ast.statements.StatementProgram | ast.statements.StatementComment,
+            )
         )
         self.assertEqual(transformed_str, expected_program)
 
@@ -573,7 +576,7 @@ class TestRewriteStatements(unittest.TestCase):
     def test_conditional_literal_main(self):
         """Test an intensional function in the main literal of a conditional literal.
 
-        The equation belongs to the condition, and the function must be defined.
+        The equation belongs to the condition, which skips undefined functions.
         """
         self.assertTransformEqual(
             """
@@ -582,17 +585,17 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
-            :- p(X); q(FUN): r(X), Fa(FUN); Fa(*): r(X).
+            :- p(X); q(FUN): r(X), Fa(FUN).
             :- Fa(_); 1 < #count { V: Fa(V) }.
             """,
         )
 
     def test_conditional_literal_main_nested(self):
-        """Test that each nested function in the main literal must be defined."""
+        """Test nested functions in the main literal of a conditional literal."""
         self.assertTransformEqual(
             "r :- p(f(g(X))) : q(X).",
             """
-            r :- p(FUN2): q(X), Fg(X,FUN), Ff(FUN,FUN2); Fg(X,*): q(X); Ff(FUN,*): q(X), Fg(X,FUN).
+            r :- p(FUN2): q(X), Fg(X,FUN), Ff(FUN,FUN2).
             :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
@@ -610,7 +613,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             r :- Ff(X,1): q(X).
             r :- Ff(X,*): q(X).
-            r :- Ff(X,FUN): q(X), Fg(X,FUN); Fg(X,*): q(X).
+            r :- Ff(X,FUN): q(X), Fg(X,FUN).
             :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
@@ -618,11 +621,11 @@ class TestRewriteStatements(unittest.TestCase):
         )
 
     def test_conditional_literal_main_pool(self):
-        """Test that only the intensional entries of a pool must be defined."""
+        """Test a pool with intensional entries in the main literal."""
         self.assertTransformEqual(
             "r :- p(f(1;2,3)) : q(X).",
             """
-            r :- p(FUN): q(X), Gf(1,FUN); p(FUN): q(X), f(2,3)=FUN; Gf(1,*): q(X).
+            r :- p(FUN): q(X), Gf(1,FUN); p(FUN): q(X), f(2,3)=FUN.
             :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
             """,
             intensional_functions={"f/1"},
@@ -630,7 +633,7 @@ class TestRewriteStatements(unittest.TestCase):
         )
 
     def test_conditional_literal_main_negated(self):
-        """Test that functions in negated main literals need not be defined."""
+        """Test functions in negated main literals."""
         self.assertTransformEqual(
             "r :- not p(f(X)) : q(X).",
             """
@@ -660,7 +663,7 @@ class TestRewriteStatements(unittest.TestCase):
             :~ 1 <= #sum { X: p(f(X)) }. [1]
             """,
             """
-            :~ p(FUN): q(X), Ff(X,FUN); Ff(X,*): q(X). [1]
+            :~ p(FUN): q(X), Ff(X,FUN). [1]
             :~ Ff(a,FUN); FUN <= #count { 0,p(X): p(X) }. [1]
             :~ 1 <= #sum { X: p(FUN), Ff(X,FUN) }. [1]
             :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.

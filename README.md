@@ -110,6 +110,15 @@ n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a fat
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
 a number. Clingo ignores such an `X` instead.
 
+A conditional literal without negation ignores the undefined functions and
+arithmetic operations in its main literal, as clingo does for arithmetic. The
+exception is an equation `f(X) = v`, which fails if `f(X)` is undefined:
+
+```prolog
+ok :- rich(father(X)) : person(X).                      % ignores X without a father
+ok :- rich(father(X)) : person(X); father(X)=_ : person(X).    % requires a father
+```
+
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)
