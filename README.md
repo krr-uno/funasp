@@ -107,6 +107,9 @@ case in the conditions of aggregates, choices and conditional literals:
 n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a father too
 ```
 
+Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
+a number. Clingo ignores such an `X` instead.
+
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)

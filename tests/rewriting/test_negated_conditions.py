@@ -1,10 +1,13 @@
 """Tests for negated condition literals over intensional functions."""
 
+import re
 import textwrap
 import unittest
 
 from clingo_funasp.symbol import Number
 
+from funasp.ast import RewriteContext, parse_string
+from funasp.ast._rewritings.negated_conditions import lift_negated_conditions
 from funasp.control import Control
 from funasp.core import Library
 
@@ -116,10 +119,96 @@ class TestNegatedConditions(unittest.TestCase):
         )
 
     def test_without_functions(self):
-        """Literals without intensional functions are not lifted."""
+        """Literals without functions that may be undefined are not lifted."""
         self.assertRewritten(
-            "s(N) :- N = #count{ X : q(X), not p(X*X), not X = 1 }.",
-            "s(N) :- N = #count { X: q(X), not p(X*X), X!=1 }.",
+            "s(N) :- N = #count{ X : q(X), not p(X), not p(-1-2), not X = 1 }.",
+            "s(N) :- N = #count { X: q(X), not p(-3), not p(X), X!=1 }.",
+        )
+        self.assertRewritten(
+            "s(N) :- N = #count{ X : q(X), not not p(X+1) }.",
+            "s(N) :- N = #count { X: q(X), not not p(1*X+1) }.",
+        )
+
+    def test_arithmetic(self):
+        """Negated literals hold for undefined arithmetic terms in all conditions."""
+        facts = "q(1..3). q(a). f(1) := 1. f(2) := b. p(1). p(2)."
+        literals = {
+            "not p(X+1)": {"2", "3", "a"},
+            "not p(-X)": {"1", "2", "3", "a"},
+            "not p(|X|)": {"3", "a"},
+            "not p(2/(X-1))": {"1", "a"},
+            "not X+1 = 2": {"2", "3", "a"},
+            "not X+1 != 2": {"1", "a"},
+            "not p(f(X)+1)": {"2", "3", "a"},
+            "not p(f(1)+X)": {"2", "3", "a"},
+            "not p(f(X+1))": {"1", "2", "3", "a"},
+            "not f(X) = X+0": {"2", "3", "a"},
+        }
+        for position, rule in POSITIONS.items():
+            if position in ("choice", "head aggregate"):
+                rule = rule.replace("3", "4")
+            for literal, expected in literals.items():
+                with self.subTest(position=position, literal=literal):
+                    program = f"{facts} {rule.replace('LIT', literal)} #show s/1."
+                    models = self.models(program)
+                    self.assertTrue(models)
+                    values = set(re.findall(r"s\((\w+)\)", " ".join(models)))
+                    self.assertEqual(values, expected)
+
+    def test_theory_atoms(self):
+        """Theory atoms are left unchanged."""
+        statements = parse_string(self.library, "a :- &t(1) { }.")
+        context = RewriteContext(self.library, "F")
+        rewritten = lift_negated_conditions(context, statements[1].original)
+        self.assertEqual(list(map(str, rewritten)), ["a :- &t(1)."])
+
+    def test_partial_operations(self):
+        """Operations that may be undefined for numbers are lifted."""
+        self.assertEqual(
+            self.models("s(N) :- N = #count{ 1 : not p(1/0) }. p(1). #show s/1."),
+            ["s(1)"],
+        )
+
+    def test_arithmetic_in_optimization(self):
+        """Undefined arithmetic is handled alike in all optimization statements."""
+        for statement in (
+            ":~ q(X), not p(X+1). [1,X]",
+            "#minimize{ 1,X : q(X), not p(X+1) }.",
+        ):
+            with self.subTest(statement=statement):
+                control = self.control(f"q(1..2). q(a). p(2). {statement}")
+                control.ground()
+                self.assertEqual(
+                    [tuple(m.clingo_model.cost) for m in control.solve()], [(2,)]
+                )
+
+    def test_arithmetic_in_set_aggregates(self):
+        """Comparisons count by variables, and atoms with undefined terms are skipped."""
+        for element, expected in (("not X+1 = 2", 2), ("not p(X+1)", 1)):
+            with self.subTest(element=element):
+                self.assertEqual(
+                    self.models(
+                        "q(1..2). q(a). p(2). "
+                        f"s(N) :- N = {{ {element} : q(X) }}. #show s/1."
+                    ),
+                    [f"s({expected})"],
+                )
+
+    def test_arithmetic_in_disjunctions(self):
+        """Negated literals over arithmetic terms are lifted in disjunctive heads."""
+        self.assertRewritten(
+            "a ; not p(X+1) :- q(X).",
+            """
+            a :- q(X); not not AUX1(X).
+            AUX1(X) :- p(1*X+1); q(X).
+            """,
+        )
+        self.assertRewritten(
+            "s(X) : q(X), not p(X+1); a.",
+            """
+            s(X): q(X), not AUX2(X); a.
+            AUX2(X) :- p(1*X+1); q(X).
+            """,
         )
 
     def test_unbound_variables(self):
@@ -288,5 +377,7 @@ class TestNegatedConditions(unittest.TestCase):
     def test_head_definedness(self):
         """A doubly negated definedness test in a head acts as a constraint."""
         rule = "not not f(X) = _ :- q(X)."
-        self.assertEqual(self.models(f"q(1..2). f(1..2) := 5. {rule}"), ["q(1) q(2)\nf(1)=5 f(2)=5"])
+        self.assertEqual(
+            self.models(f"q(1..2). f(1..2) := 5. {rule}"), ["q(1) q(2)\nf(1)=5 f(2)=5"]
+        )
         self.assertEqual(self.models(f"q(1..2). f(1) := 5. {rule}"), [])

@@ -1,5 +1,5 @@
 """
-Lifting of negated condition literals over intensional functions.
+Lifting of negated condition literals over functions that may be undefined.
 
 A negated literal such as ``not p(f(X))`` holds if ``f(X)`` is undefined or its
 value is not in ``p``. Inside a condition it cannot be unnested in place: in
@@ -12,9 +12,16 @@ becomes ``not not AUXi(X)``. Unnesting it in place would leave the variable for
 the value of ``f(X)`` unsafe. (Singly negated body literals are turned into
 conditional literals instead.)
 
+Arithmetic terms are partial functions, too: ``X+1`` is undefined if ``X`` is not
+a number, and then ``not p(X+1)`` holds. Clingo instead drops such an instance of
+the condition. Hence, singly negated literals with arithmetic terms are lifted
+even if they have no intensional function. (Doubly negated ones are false, for
+which dropping the instance is correct.)
+
 This applies to the conditions of body aggregates, conditional body literals,
-choices, head aggregates and optimization statements. Conditions in disjunctive
-heads are left alone, since functions are rejected there.
+choices, head aggregates and optimization statements. In disjunctive heads, only
+literals without intensional functions are lifted, since the others are rejected
+there.
 
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
@@ -37,6 +44,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
 from clingo_funasp import ast, symbol
+from clingo_funasp.symbol import SymbolType
 
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
@@ -53,6 +61,51 @@ _Body = Sequence[ast.body.BodyLiteral]
 def _variables(nodes: Iterable[AST]) -> set[str]:
     """Collect the names of the named variables in the given nodes."""
     return {name for node in nodes for name in collect_variables(node)} - {"_"}
+
+
+# These operations are undefined for some numbers, as in ``1/0``.
+_PARTIAL_OPERATORS = (
+    ast.terms.BinaryOperator.Division,
+    ast.terms.BinaryOperator.Modulo,
+    ast.terms.BinaryOperator.Power,
+)
+
+
+def _is_number(term: AST) -> bool:
+    """Return whether a term is a number or total arithmetic over numbers."""
+    if isinstance(term, ast.terms.TermSymbolic):
+        return term.symbol.type == SymbolType.Number
+    if isinstance(term, ast.terms.TermUnaryOperation):
+        return _is_number(term.right)
+    if isinstance(term, ast.terms.TermBinaryOperation):
+        return (
+            term.operator_type not in _PARTIAL_OPERATORS
+            and _is_number(term.left)
+            and _is_number(term.right)
+        )
+    return False
+
+
+def _has_partial_arithmetic(node: AST) -> bool:
+    """Return whether a node contains an arithmetic term that may be undefined."""
+    found = False
+
+    def visit(node: AST) -> None:
+        nonlocal found
+        if isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+            return
+        if isinstance(
+            node,
+            ast.terms.TermAbsolute
+            | ast.terms.TermBinaryOperation
+            | ast.terms.TermUnaryOperation,
+        ) and not _is_number(node):
+            found = True
+            return
+        node.visit(visit)
+
+    visit(node)
+    return found
 
 
 def _is_positive(literal: ast.body.BodyLiteral) -> bool:
@@ -112,10 +165,24 @@ class _ConditionLifter:
         )
         return bool(comparisons)
 
+    def _has_function(self, literal: ast.literals.Literal) -> bool:
+        """Return whether a literal has an intensional function."""
+        _, comparisons = unnest_functions(
+            self.library,
+            literal,
+            self.context.intensional_functions,
+            FreshVariableGenerator(),
+            unnest_left_guard_equality=True,
+        )
+        return bool(comparisons)
+
     def _needs_lifting(self, literal: ast.literals.Literal) -> bool:
-        """Return whether a negated literal has a function that must be unnested."""
-        return literal.sign != ast.literals.Sign.NoSign and self._has_nested_function(
-            literal
+        """Return whether a negated literal has a function that may be undefined."""
+        if literal.sign == ast.literals.Sign.NoSign:
+            return False
+        return self._has_nested_function(literal) or (
+            literal.sign == ast.literals.Sign.Single
+            and _has_partial_arithmetic(literal)
         )
 
     def _is_definedness_test(self, literal: ast.literals.Literal) -> bool:
@@ -258,8 +325,9 @@ class _ConditionLifter:
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
     ) -> ast.literals.Literal | None:
         """Lift the main literal of a head-aggregate element or a rule head."""
-        if literal.sign != ast.literals.Sign.NoSign and (
-            self._has_nested_function(literal) or self._is_definedness_test(literal)
+        if self._needs_lifting(literal) or (
+            literal.sign != ast.literals.Sign.NoSign
+            and self._is_definedness_test(literal)
         ):
             return self._lift(literal, condition, body)
         return None
@@ -275,7 +343,9 @@ class _ConditionLifter:
         """
         literal = element.literal
         if not isinstance(literal, ast.literals.LiteralComparison) or not (
-            self._has_nested_function(literal) or self._is_definedness_test(literal)
+            self._has_nested_function(literal)
+            or self._needs_lifting(literal)
+            or self._is_definedness_test(literal)
         ):
             return None
         lifted = self._lift(literal, element.condition, body)
@@ -292,6 +362,8 @@ class _ConditionLifter:
             return node.update(self.library, literal=lifted) if lifted else node
         if isinstance(node, ast.body.BodyConditionalLiteral):
             return self._rewrite_element(node, body)
+        if isinstance(node, ast.head.HeadDisjunction):
+            return self._rewrite_disjunction(node, body)
         if isinstance(
             node,
             ast.body.BodyAggregate
@@ -307,6 +379,36 @@ class _ConditionLifter:
             if any(new is not old for new, old in zip(elements, node.elements)):
                 return node.update(self.library, elements=elements)
         return node
+
+    def _rewrite_disjunction(
+        self, node: ast.head.HeadDisjunction, body: _Body
+    ) -> ast.head.HeadDisjunction:
+        """Lift negated literals over arithmetic terms in a disjunctive head."""
+        if any(
+            self._has_function(literal)
+            for elem in node.elements
+            for literal in (
+                [elem.literal, *elem.condition]
+                if isinstance(elem, ast.head.HeadConditionalLiteral)
+                else [elem]
+            )
+        ):
+            return node
+        elements: list[Any] = []
+        for elem in node.elements:
+            if not isinstance(elem, ast.head.HeadConditionalLiteral):
+                elements.append(self._rewrite_main(elem, [], body) or elem)
+                continue
+            literal = self._rewrite_main(elem.literal, elem.condition, body)
+            condition = self._rewrite_condition(elem.condition, body)
+            elements.append(
+                elem.update(
+                    self.library,
+                    literal=literal or elem.literal,
+                    condition=condition or elem.condition,
+                )
+            )
+        return node.update(self.library, elements=elements)
 
     def _rewrite_element(self, element: Any, body: _Body, in_head: bool = False) -> Any:
         """
@@ -360,7 +462,7 @@ def lift_negated_conditions(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> list[ast.statements.Statement]:
     """
-    Lift negated condition literals over intensional functions into auxiliary rules.
+    Lift negated condition literals over partial functions into auxiliary rules.
 
     Returns the rewritten statement followed by the auxiliary rules.
     """

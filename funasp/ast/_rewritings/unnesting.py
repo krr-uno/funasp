@@ -152,8 +152,6 @@ class StatementUnnestTransformer:
             )
             if literal is None:
                 return None
-            if not comparisons:
-                return node.update(self.lib, literal=literal)
 
             assert isinstance(
                 literal,
