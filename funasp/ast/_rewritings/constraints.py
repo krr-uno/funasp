@@ -83,7 +83,7 @@ def functional_constraints(
     context: RewriteContext,
 ) -> Iterable[ast.statements.StatementRule]:
     """
-    Generate functional constraints for intensional functions.
+    Generate functional constraints for the functions assigned in the program.
 
     Args:
         context (RewriteContext): The rewrite context with the collected
@@ -94,5 +94,5 @@ def functional_constraints(
     """
     return (
         _functional_constraint(context.lib.library, fun, context.prefix_function)
-        for fun in sorted(context.intensional_functions)
+        for fun in sorted(context.constrained_functions)
     )

@@ -9,10 +9,12 @@ from clingo_funasp import symbol
 
 from funasp.ast import (
     RewriteContext,
+    Statement,
     parse_files,
     parse_string,
     rewrite_statements,
 )
+from funasp.ast._rewritings.types import SymbolSignature
 from funasp.core import Library
 from funasp.solve import Model
 
@@ -33,7 +35,27 @@ class Control:
         )
         self.prefix = prefix
         self._rewritten_program: Optional[str] = None
+        self._functions: set[SymbolSignature] = set()
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
+
+    def _join(self, statements: Sequence[Statement]) -> None:
+        """Rewrite parsed statements and add them to the underlying clingo control."""
+        rewrite_ctx = RewriteContext(
+            self.library,
+            self.prefix,
+            constants=self.clingo_control.const_map,
+            known_functions=self._functions,
+        )
+        rewritten = rewrite_statements(rewrite_ctx, statements)
+        program = ast.Program(self.library.library, self.library.clingo_logger)
+        for wrapper in rewritten:
+            for statement in wrapper.rewritten:
+                program.add(statement)
+        self.clingo_control.join(program)
+        self._rewritten_program = "\n".join(
+            str(s) for wrapper in rewritten for s in wrapper.rewritten
+        )
+        self._functions = rewrite_ctx.intensional_functions
 
     def parse_files(self, files: Sequence[str]) -> None:
         """
@@ -41,26 +63,15 @@ class Control:
         add the result to the underlying clingo control. Also stores the
         rewritten program string for later retrieval via ``get_rewritten_program``.
 
+        Intensional functions assigned in earlier calls are known in this one. A
+        function has to be assigned before or in the call that uses it.
+
         Parameters
         ----------
         files
             The paths of the files to parse and load.
         """
-        rewrite_ctx = RewriteContext(
-            self.library,
-            self.prefix,
-            constants=self.clingo_control.const_map,
-        )
-        statements = parse_files(self.library, files)
-        rewritten = rewrite_statements(rewrite_ctx, statements)
-        program = ast.Program(self.library.library, self.library.clingo_logger)
-        for wrapper in rewritten:
-            for statement in wrapper.rewritten:
-                program.add(statement)
-        self.clingo_control.join(program)
-        self._rewritten_program = "\n".join(
-            str(s) for wrapper in rewritten for s in wrapper.rewritten
-        )
+        self._join(parse_files(self.library, files))
 
     def parse_string(self, code: str) -> None:
         """
@@ -68,26 +79,15 @@ class Control:
         add the result to the underlying clingo control. Also stores the
         rewritten program string for later retrieval via ``get_rewritten_program``.
 
+        Intensional functions assigned in earlier calls are known in this one. A
+        function has to be assigned before or in the call that uses it.
+
         Parameters
         ----------
         code
             The FASP program text to parse and load.
         """
-        rewrite_ctx = RewriteContext(
-            self.library,
-            self.prefix,
-            constants=self.clingo_control.const_map,
-        )
-        statements = parse_string(self.library, code)
-        rewritten = rewrite_statements(rewrite_ctx, statements)
-        program = ast.Program(self.library.library, self.library.clingo_logger)
-        for wrapper in rewritten:
-            for statement in wrapper.rewritten:
-                program.add(statement)
-        self.clingo_control.join(program)
-        self._rewritten_program = "\n".join(
-            str(s) for wrapper in rewritten for s in wrapper.rewritten
-        )
+        self._join(parse_string(self.library, code))
 
     def ground(
         self,

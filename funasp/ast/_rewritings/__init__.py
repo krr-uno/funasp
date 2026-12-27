@@ -70,9 +70,9 @@ def rewrite_statements(
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))
         stmt.rewrite(partial(rewrite_negated_body_literals, context))
         for clingo_stmt in stmt.rewritten:
-            context.intensional_functions |= collect_intensional_function_signatures(
-                context, clingo_stmt
-            )
+            functions = collect_intensional_function_signatures(context, clingo_stmt)
+            context.intensional_functions |= functions
+            context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
         new_statements.append(stmt)
