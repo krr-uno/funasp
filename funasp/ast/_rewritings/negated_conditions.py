@@ -315,10 +315,7 @@ class _ConditionLifter:
         return bound
 
     def _function_equations(
-        self,
-        statement: (
-            ast.statements.StatementRule | ast.statements.StatementWeakConstraint
-        ),
+        self, statement: ast.statements.Statement
     ) -> list[ast.literals.LiteralComparison]:
         """
         Return the equations that unnesting adds to the body for other functions.
@@ -332,13 +329,13 @@ class _ConditionLifter:
             FreshVariableGenerator(collect_variables(statement)),
             unnest_left_guard_equality=True,
         )
-        literals: list[Any] = [*statement.body]
-        if isinstance(statement, ast.statements.StatementRule):
-            literals.append(statement.head)
-        else:
-            transformer.unnest(statement.tuple)
+        # Besides the literals, this includes the tuple of a weak constraint.
+        literals: list[Any] = []
+        statement.visit(literals.append)
         for literal in literals:
-            if isinstance(literal, ast.head.HeadSimpleLiteral):
+            if isinstance(literal, ast.statements.OptimizeTuple):
+                transformer.unnest(literal)
+            elif isinstance(literal, ast.head.HeadSimpleLiteral):
                 if literal.literal.sign == ast.literals.Sign.NoSign:
                     transformer.unnest(literal)
             elif isinstance(
