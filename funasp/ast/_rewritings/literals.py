@@ -16,8 +16,6 @@ from clingo_funasp.symbol import Symbol
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
-    TermTransformer,
-    make_equation,
     replace_term,
 )
 from funasp.util.iterables import map_none
@@ -69,7 +67,6 @@ def unnest_functions[
     outer: bool = True,
     sign: ast.literals.Sign | None = None,
     unnest_left_guard_equality: bool = False,
-    allowed_in_negated_literals: bool = True,
 ) -> tuple[T | None, List[ast.literals.LiteralComparison]]:
     """
     Unnest intensional functions in a given rule and return the list of generated comparisons.
@@ -79,7 +76,6 @@ def unnest_functions[
         intensional_functions,
         variable_generator,
         unnest_left_guard_equality,
-        allowed_in_negated_literals,
     )
 
     new_node = transformer.unnest(
@@ -101,7 +97,6 @@ class UnnestFunctionsInLiteralsTransformer:
         intensional_functions: Set[SymbolSignature],
         variable_generator: FreshVariableGenerator,
         unnest_left_guard_equality: bool = False,
-        allowed_in_negated_literals: bool = True,
     ):
         """Initialize the literal unnesting transformer and its state."""
         self.lib = lib
@@ -109,7 +104,6 @@ class UnnestFunctionsInLiteralsTransformer:
         self.var_gen = variable_generator
         self.unnested_functions: List[ast.literals.LiteralComparison] = []
         self.unnest_left_guard_equality = unnest_left_guard_equality
-        self.allowed_in_negated_literals = allowed_in_negated_literals
 
     def pop_all_unnested_functions(self) -> List[ast.literals.LiteralComparison]:
         """Return and clear the comparisons generated during unnesting."""
@@ -223,16 +217,7 @@ class UnnestFunctionsInLiteralsTransformer:
             """Return whether the term should be replaced."""
             if outer and depth <= 0:
                 return False
-            if self._is_intensional_term(term):
-                if (
-                    not self.allowed_in_negated_literals
-                    and sign == ast.literals.Sign.Single
-                ):
-                    raise RuntimeError(
-                        f"Intensional functions are not allowed in negated literals in conditions of aggregates and conditional literals. Found '{str(node)}' at {node.location}."
-                    )
-                return True
-            return False
+            return self._is_intensional_term(term)
 
         return replace_term(
             self.lib,

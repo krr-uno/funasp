@@ -43,8 +43,11 @@ def _rewrite_body_literal(
 def rewrite_negated_body_literals(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> ast.statements.Statement:
-    """Rewrite eligible negated body literals inside a single statement."""
-    if not isinstance(statement, ast.statements.StatementRule):
+    """Rewrite the negated body literals of a rule or weak constraint."""
+    if not isinstance(
+        statement,
+        ast.statements.StatementRule | ast.statements.StatementWeakConstraint,
+    ):
         return statement
     new_body = transform_iterable(
         context.lib.library, statement.body, _rewrite_body_literal

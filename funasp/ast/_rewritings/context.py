@@ -37,6 +37,7 @@ class RewriteContext:
             set(intensional_functions) if intensional_functions is not None else set()
         )
         self.constants: set[str] = set(constants)
+        self.program_parameters: tuple[str, ...] = ()
 
     def set_program_parameters(self, parameters: Iterable[str]) -> None:
         """
@@ -46,6 +47,7 @@ class RewriteContext:
         constants and program parameters, like ``1..n``, whose values are only
         substituted when the rewritten program is joined into a control.
         """
+        self.program_parameters = tuple(parameters)
         self.ctx.clear_params()
-        for name in sorted(self.constants.union(parameters)):
+        for name in sorted(self.constants.union(self.program_parameters)):
             self.ctx.add_param(name)

@@ -65,6 +65,7 @@ funasp/
       some_assignments.py  # FS aggregate → choice =1 + #count>=1 body
       aggregates.py   # Ff(X) = #agg{…} head → Ff(X,W) head + body aggregate
       negated_literals.py  # not l → #false : l
+      negated_conditions.py  # not p(f(X)) in conditions → not AUXi(X) + rule AUXi(X) :- p(f(X))
       unnesting.py    # statement-level driver: nested intensional f(t) → FUN var + comparison
       literals.py     # term-level unnesting logic
       comparisons.py  # intensional f(t)=v → Ff(t,v) (pools handled)

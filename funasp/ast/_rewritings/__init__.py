@@ -9,7 +9,8 @@ ASP program, mirroring the old FASP-node pipeline:
 1. Per statement: rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
    signatures and the names of constants.
-2. Per statement: unnest intensional functions, rename parser prefixes to the
+2. Per statement: lift negated condition literals over intensional functions into
+   auxiliary rules, unnest intensional functions, rename parser prefixes to the
    configured prefix, rewrite functional equalities into prefixed literals,
    run clingo's statement rewriting, and restore the prefixed literals whose
    unpooled arity is not intensional. Constants and the parameters of the
@@ -29,6 +30,7 @@ from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
 from .constraints import functional_constraints
 from .context import RewriteContext
+from .negated_conditions import lift_negated_conditions
 from .negated_literals import rewrite_negated_body_literals
 from .prefixes import rename_prefixes
 from .restore import restore_non_intensional_functions
@@ -78,6 +80,7 @@ def rewrite_statements(
     for stmt in new_statements:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
+        stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(unnest_statement, context))
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))

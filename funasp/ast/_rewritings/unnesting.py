@@ -150,7 +150,7 @@ class StatementUnnestTransformer:
             literal, comparisons = unnest_functions(
                 self.lib, node.literal, self.intensional_functions, var_gen
             )
-            if not comparisons:
+            if literal is None:
                 return None
 
             assert isinstance(
@@ -193,7 +193,6 @@ class StatementUnnestTransformer:
                 cond,
                 self.intensional_functions,
                 var_gen,
-                allowed_in_negated_literals=False,
             )
             if new_cond is not None:
                 is_new_condition = True
@@ -279,7 +278,6 @@ class StatementUnnestTransformer:
             self.lib,
             self.intensional_functions,
             var_gen,
-            allowed_in_negated_literals=False,
         )
         update: dict[str, Any] = {}
         if tuple_ := map_none(lambda t: transformer.unnest(t, outer=False), node.tuple):
@@ -306,12 +304,15 @@ class StatementUnnestTransformer:
         node: ast.aggregates.SetAggregateElement,
         var_gen: FreshVariableGenerator,
     ) -> ast.aggregates.SetAggregateElement | None:
-        """Rewrite a set aggregate element by unnesting its literal and condition."""
+        """
+        Rewrite a set aggregate element by unnesting its literal and condition.
+
+        The equations bind the fresh variables, so they are always positive.
+        """
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib,
             self.intensional_functions,
             var_gen,
-            allowed_in_negated_literals=False,
         )
         update: dict[str, Any] = {}
         literal = transformer.unnest(node.literal)
@@ -323,7 +324,9 @@ class StatementUnnestTransformer:
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)
-            condition.extend(extra)
+            condition.extend(
+                comp.update(self.lib, sign=ast.literals.Sign.NoSign) for comp in extra
+            )
             update["condition"] = condition
         return node.update(self.lib, **update) if update else None
 
@@ -338,7 +341,6 @@ class StatementUnnestTransformer:
             self.lib,
             self.intensional_functions,
             var_gen,
-            allowed_in_negated_literals=False,
         )
         update: dict[str, Any] = {}
         tuple = transformer.unnest(node.tuple)
@@ -458,7 +460,6 @@ class StatementUnnestTransformer:
             self.lib,
             self.intensional_functions,
             var_gen,
-            allowed_in_negated_literals=False,
         )
         update: dict[str, Any] = {}
         tuple = transformer.unnest(node.tuple)
@@ -470,11 +471,13 @@ class StatementUnnestTransformer:
         are_new_body_literals = False
 
         for lit in node.body:
-            # Conditional literals and aggregates have local variables, so they are
-            # rewritten as in rule bodies.
+            # Conditional literals and aggregates have local variables, and negated
+            # literals hold for undefined functions, so they are rewritten as in
+            # rule bodies.
             new_lit = (
                 transformer.unnest(lit)
                 if isinstance(lit, ast.body.BodySimpleLiteral)
+                and lit.literal.sign != ast.literals.Sign.Single
                 else self._rewrite_literal(lit, var_gen)
             )
             if new_lit is None:

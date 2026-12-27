@@ -13,12 +13,21 @@ from clingo_funasp import ast
 from clingo_funasp.core import Library as ClingoLibrary
 from clingo_funasp.core import Logger, Message, MessageCode, Note
 
+#: The prefix of auxiliary predicates. Users cannot write such names, since
+#: predicate names cannot start with an uppercase letter.
+AUXILIARY_PREFIX = "AUX"
+
 _PREFIXES = {
     MessageCode.Trace: "trace",
     MessageCode.Debug: "debug",
     MessageCode.Warn: "warning",
     MessageCode.Error: "error",
 }
+
+
+def is_auxiliary_name(name: str) -> bool:
+    """Return whether a predicate name was generated for an auxiliary predicate."""
+    return name.startswith(AUXILIARY_PREFIX) and name[len(AUXILIARY_PREFIX) :].isdigit()
 
 
 def format_message(message: Message) -> str:
@@ -73,6 +82,17 @@ class Library:
         self.original_statements: dict[str, list[ast.statements.Statement]] = {}
         self.ignore_info = False
         self._processing_statement: str | None = None
+        self._auxiliary_count = 0
+
+    def fresh_auxiliary_name(self) -> str:
+        """
+        Return a new name for an auxiliary predicate.
+
+        Names are unique per library, so that programs parsed in several steps
+        into the same control do not share auxiliary predicates.
+        """
+        self._auxiliary_count += 1
+        return f"{AUXILIARY_PREFIX}{self._auxiliary_count}"
 
     def processing_statement(self, statement: str) -> None:
         """Set the currently processing statement for more informative logging."""

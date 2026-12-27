@@ -823,18 +823,19 @@ class TestRewriteStatements(unittest.TestCase):
         )
 
     def test_intensional_in_negated_condition(self):
-        """Test that intensional functions in negated condition literals are rejected."""
-        with self.assertRaisesRegex(
-            RuntimeError,
-            r"Intensional functions are not allowed in negated literals",
-        ):
-            self.assertTransformEqual(
-                """
-                f := 1.
-                :- q : not p(f).
-                """,
-                "",
-            )
+        """Test that negated condition literals are lifted into auxiliary rules."""
+        self.assertTransformEqual(
+            """
+            f := 1.
+            :- q : not p(f).
+            """,
+            """
+            Ff(1).
+            :- q: not AUX1.
+            AUX1 :- p(FUN); Ff(FUN).
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            """,
+        )
 
     def test_unsafe(self):
         """Test unsafe."""

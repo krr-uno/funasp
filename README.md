@@ -100,6 +100,24 @@ block(B) :- on(B,0)=_.                                  % on(B,0) is defined
 orphan(X) :- person(X), not father(X)=_, not mother(X)=_.
 ```
 
+A negated literal holds if one of its functions is undefined. This is also the
+case in the conditions of aggregates, choices and conditional literals:
+
+```prolog
+n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a father too
+```
+
+Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
+a number. Clingo ignores such an `X` instead.
+
+A conditional literal without negation fails if a function or an arithmetic
+operation in its main literal is undefined:
+
+```prolog
+ok :- rich(father(X)) : person(X).                      % false if some X has no father
+ok :- small(X+1) : value(X).                            % false if some X is not a number
+```
+
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)

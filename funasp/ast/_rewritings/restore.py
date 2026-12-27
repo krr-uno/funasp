@@ -16,6 +16,7 @@ from clingo_funasp.symbol import SymbolType
 
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.types import SymbolSignature
+from funasp.core import is_auxiliary_name
 from funasp.util.ast import function_arguments_ast
 
 
@@ -37,7 +38,7 @@ def _restore_literal(
         return None  # pragma: no cover
 
     prefix = context.prefix_function
-    if not prefixed_name.startswith(prefix):
+    if not prefixed_name.startswith(prefix) or is_auxiliary_name(prefixed_name):
         return None
 
     base_name, arguments = function_arguments_ast(context.lib.library, atom)

@@ -1,0 +1,419 @@
+"""Tests for negated condition literals over intensional functions."""
+
+import re
+import textwrap
+import unittest
+
+from clingo_funasp.symbol import Number
+
+from funasp.ast import RewriteContext, parse_string
+from funasp.ast._rewritings.negated_conditions import lift_negated_conditions
+from funasp.control import Control
+from funasp.core import Library
+
+# f(3) is undefined.
+FACTS = "q(1..3). f(1) := 1. f(2) := 2. g := 1. p(1)."
+
+# Each literal with the values of X in q(X) for which it holds.
+LITERALS = {
+    "not p(f(X))": {2, 3},
+    "not p(f(f(X)))": {2, 3},
+    "not p(f(X)-1)": {1, 3},
+    "not f(X) = 1": {2, 3},
+    "not 1 = f(X)": {2, 3},
+    "not f(X) = g": {2, 3},
+    "not f(X) != 1": {1, 3},
+    "not f(X) < 2": {2, 3},
+    "not f(X)+0 = 1": {2, 3},
+    "not f(X) = _": {3},
+    "not not p(f(X))": {1},
+    "not not f(X) != 1": {2},
+}
+
+# Programs that derive s(X) if the literal holds for X. The name of the
+# variable is fixed by an equality where it is local.
+POSITIONS = {
+    "body": "s(X) :- q(X), LIT.",
+    "body aggregate": "s(Y) :- q(Y), 1 <= #count{ X : q(X), X=Y, LIT }.",
+    "body set aggregate": "s(Y) :- q(Y), 1 <= { q(X) : q(X), X=Y, LIT }.",
+    "conditional literal": """
+        t(Y) :- q(Y), #false : q(X), X=Y, LIT.
+        s(Y) :- q(Y), not t(Y).
+        """,
+    "choice": "3 { s(X) : q(X), LIT; t(X) : q(X), not s(X) } 3.",
+    "head aggregate": """
+        3 = #count{ X : s(X) : q(X), LIT; X : t(X) : q(X), not s(X) }.
+        """,
+    "assignment aggregate": "h(Y) := #count{ X : q(X), X=Y, LIT } :- q(Y). s(Y) :- h(Y)=1.",
+}
+
+
+class TestNegatedConditions(unittest.TestCase):
+    def setUp(self):
+        """Set up test fixtures for each test."""
+        self.library = Library()
+        self.maxDiff = None
+
+    def control(self, program: str, prefix: str = "F") -> Control:
+        """Return a control with the parsed program."""
+        control = Control(self.library, ["0"], prefix)
+        control.parse_string(program)
+        return control
+
+    def models(self, program: str) -> list[str]:
+        """Return the models of the program."""
+        control = self.control(program)
+        control.ground()
+        return [str(model) for model in control.solve()]
+
+    def assertRewritten(self, program: str, expected: str):
+        """Assert that the program is rewritten as expected."""
+        rewritten = self.control(program).get_rewritten_program()
+        lines = [line.strip() for line in rewritten.splitlines()]
+        # Leave out the uniqueness constraints.
+        lines = [line for line in lines if "{ V: F" not in line]
+        self.assertEqual(
+            "\n".join(lines), "#program base.\n" + textwrap.dedent(expected).strip()
+        )
+
+    def test_values(self):
+        """Negated literals hold for undefined functions in all conditions."""
+        for position, rule in POSITIONS.items():
+            for literal, expected in LITERALS.items():
+                with self.subTest(position=position, literal=literal):
+                    program = f"{FACTS} {rule.replace('LIT', literal)}"
+                    control = self.control(program)
+                    control.ground()
+                    brave: set[int] = set()
+                    for model in control.solve():
+                        brave.update(
+                            symbol.arguments[0].number
+                            for symbol in model.predicate_symbols(atoms=True)
+                            if symbol.name == "s"
+                        )
+                    self.assertEqual(brave, expected)
+
+    def test_optimization(self):
+        """Optimization statements and weak constraints use the same semantics."""
+        for literal, expected in LITERALS.items():
+            statements = [
+                f"#minimize{{ 1,X : q(X), {literal} }}.",
+                f":~ q(X), {literal}. [1,X]",
+            ]
+            for statement in statements:
+                with self.subTest(statement):
+                    control = self.control(f"{FACTS} {statement}")
+                    control.ground()
+                    costs = [tuple(m.clingo_model.cost) for m in control.solve()]
+                    self.assertEqual(costs[-1], (len(expected),))
+
+    def test_rewriting(self):
+        """The literal is replaced by an auxiliary atom over its variables."""
+        self.assertRewritten(
+            "f(1) := 2. n := #count{ X : q(X,Y), not p(f(X),_), not r(X) }.",
+            """
+            Ff(1,2).
+            Fn(W) :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
+            AUX1(X) :- p(FUN,*); Ff(X,FUN).
+            """,
+        )
+
+    def test_without_functions(self):
+        """Literals without functions that may be undefined are not lifted."""
+        self.assertRewritten(
+            "s(N) :- N = #count{ X : q(X), not p(X), not p(-1-2), not X = 1 }.",
+            "s(N) :- N = #count { X: q(X), not p(-3), not p(X), X!=1 }.",
+        )
+        self.assertRewritten(
+            "s(N) :- N = #count{ X : q(X), not not p(X+1) }.",
+            "s(N) :- N = #count { X: q(X), not not p(1*X+1) }.",
+        )
+
+    def test_arithmetic(self):
+        """Negated literals hold for undefined arithmetic terms in all conditions."""
+        facts = "q(1..3). q(a). f(1) := 1. f(2) := b. p(1). p(2)."
+        literals = {
+            "not p(X+1)": {"2", "3", "a"},
+            "not p(-X)": {"1", "2", "3", "a"},
+            "not p(|X|)": {"3", "a"},
+            "not p(2/(X-1))": {"1", "a"},
+            "not X+1 = 2": {"2", "3", "a"},
+            "not X+1 != 2": {"1", "a"},
+            "not p(f(X)+1)": {"2", "3", "a"},
+            "not p(f(1)+X)": {"2", "3", "a"},
+            "not p(f(X+1))": {"1", "2", "3", "a"},
+            "not f(X) = X+0": {"2", "3", "a"},
+        }
+        for position, rule in POSITIONS.items():
+            if position in ("choice", "head aggregate"):
+                rule = rule.replace("3", "4")
+            for literal, expected in literals.items():
+                with self.subTest(position=position, literal=literal):
+                    program = f"{facts} {rule.replace('LIT', literal)} #show s/1."
+                    models = self.models(program)
+                    self.assertTrue(models)
+                    values = set(re.findall(r"s\((\w+)\)", " ".join(models)))
+                    self.assertEqual(values, expected)
+
+    def test_conditional_literals(self):
+        """Main literals fail for undefined functions and undefined arithmetic."""
+        for literal, holds, fails in (
+            ("p(f(X))", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("f(X) != 5", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("f(X) = 2", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("p(X+1)", "", "q(a)."),
+            ("not not p(X+1)", "", "q(a)."),
+            ("X+1 != 5", "", "q(a)."),
+            ("p(6/(X+1))", "", "q(-1)."),
+            ("p(|X|+1)", "", "q(a)."),
+            ("p(X+(1;2))", "", "q(a)."),
+            ("p(X..4)", "", "q(a)."),
+            ("p((X;2)+n)", "", "q(a)."),
+            ("p(f(X)+1)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
+            ("p(f(X)..3)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
+            ("f(X+1) = 2", "f(2) := 2. f(3) := 2.", "f(2) := 2. f(3) := 2. q(a)."),
+        ):
+            for facts, expected in ((holds, "ok"), (fails, "")):
+                with self.subTest(literal=literal, facts=facts):
+                    models = self.models(
+                        "#const n=1. q(1..2). p(1..4). f(0) := 0. "
+                        f"{facts} ok :- {literal} : q(X). #show ok/0."
+                    )
+                    self.assertEqual(models, [expected])
+
+    def test_conditional_literals_rewriting(self):
+        """Undefined arithmetic in a main literal is excluded by an auxiliary atom."""
+        self.assertRewritten(
+            "a(Y) :- r(Y), p(X+Y) : q(X).",
+            """
+            a(Y) :- r(Y); p(1*__A_0+0): q(X), __A_0=X+Y; AUX1(X,Y): q(X).
+            AUX1(X,Y) :- q(X); r(Y); __A_1=X+Y.
+            """,
+        )
+
+    def test_theory_atoms(self):
+        """Theory atoms are left unchanged."""
+        statements = parse_string(self.library, "a :- &t(1) { }.")
+        context = RewriteContext(self.library, "F")
+        rewritten = lift_negated_conditions(context, statements[1].original)
+        self.assertEqual(list(map(str, rewritten)), ["a :- &t(1)."])
+
+    def test_partial_operations(self):
+        """Operations that may be undefined for numbers are lifted."""
+        self.assertEqual(
+            self.models("s(N) :- N = #count{ 1 : not p(1/0) }. p(1). #show s/1."),
+            ["s(1)"],
+        )
+
+    def test_arithmetic_in_optimization(self):
+        """Undefined arithmetic is handled alike in all optimization statements."""
+        for statement in (
+            ":~ q(X), not p(X+1). [1,X]",
+            "#minimize{ 1,X : q(X), not p(X+1) }.",
+        ):
+            with self.subTest(statement=statement):
+                control = self.control(f"q(1..2). q(a). p(2). {statement}")
+                control.ground()
+                self.assertEqual(
+                    [tuple(m.clingo_model.cost) for m in control.solve()], [(2,)]
+                )
+
+    def test_arithmetic_in_set_aggregates(self):
+        """Comparisons count by variables, and atoms with undefined terms are skipped."""
+        for element, expected in (("not X+1 = 2", 2), ("not p(X+1)", 1)):
+            with self.subTest(element=element):
+                self.assertEqual(
+                    self.models(
+                        "q(1..2). q(a). p(2). "
+                        f"s(N) :- N = {{ {element} : q(X) }}. #show s/1."
+                    ),
+                    [f"s({expected})"],
+                )
+
+    def test_arithmetic_in_disjunctions(self):
+        """Negated literals over arithmetic terms are lifted in disjunctive heads."""
+        self.assertRewritten(
+            "a ; not p(X+1) :- q(X).",
+            """
+            a :- q(X); not not AUX1(X).
+            AUX1(X) :- p(1*X+1); q(X).
+            """,
+        )
+        self.assertRewritten(
+            "s(X) : q(X), not p(X+1); a.",
+            """
+            s(X): q(X), not AUX2(X); a.
+            AUX2(X) :- p(1*X+1); q(X).
+            """,
+        )
+
+    def test_unbound_variables(self):
+        """Variables that the literal does not bind are bound by its context."""
+        self.assertRewritten(
+            "f(1) := 2. s(Y) :- r(Y), not t(Y), 1 <= #count{ X : q(X), not f(X) < Y }.",
+            """
+            Ff(1,2).
+            s(Y) :- r(Y); #false: t(Y); 1 <= #count { X: q(X), not AUX1(X,Y) }.
+            AUX1(X,Y) :- q(X); r(Y); Ff(X,FUN); FUN<Y.
+            """,
+        )
+
+    def test_assigned_variables(self):
+        """Variables assigned by other aggregates are bound by a separate rule.
+
+        The variable X is local to both aggregates.
+        """
+        rule = """
+            s(K,M) :- K = #count{ X : r(X) }, r(Y), Y > 1,
+                      M = #count{ X : q(X), not f(X) < K }.
+            """
+        self.assertRewritten(
+            "f(1) := 1." + rule,
+            """
+            Ff(1,1).
+            s(K,M) :- K = #count { X: r(X) }; r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
+            AUX1(K) :- r(Y); K = #count { X: r(X) }; Y>1.
+            AUX2(K,X) :- q(X); AUX1(K); Ff(X,FUN); FUN<K.
+            """,
+        )
+        self.assertEqual(
+            self.models(f"{FACTS} r(1..2). {rule} #show s/2."),
+            ["s(2,2)"],
+        )
+
+    def test_assigned_by_lifted_aggregate(self):
+        """The assigning aggregate may have negated conditions over functions too."""
+        self.assertEqual(
+            self.models(f"""
+                {FACTS}
+                s(K,M) :- K = #count{{ X : q(X), not p(f(X)) }},
+                          M = #count{{ X : q(X), not f(X) < K }}.
+                #show s/2.
+                """),
+            ["s(2,2)"],
+        )
+
+    def test_recursion(self):
+        """Lifting does not make an assignment support itself or lose its support."""
+        self.assertEqual(
+            self.models("q(1). f := 1 :- 1 <= #count{ X : q(X), not p(f) }."),
+            ["q(1)\nf=1"],
+        )
+        self.assertEqual(
+            self.models("q(1). f := 1 :- 1 <= #count{ X : q(X), not f != 1 }."),
+            ["q(1)\nf=1"],
+        )
+        self.assertEqual(
+            self.models("q(1). p(1) :- 1 <= #count{ X : q(X), not p(f) }. f := 1."),
+            [],
+        )
+
+    def test_double_negation(self):
+        """Doubly negated literals over functions neither need nor give support."""
+        cases = {
+            "s(X) :- q(X), not not p(f(X)). f(1) := 1. { f(2) := 1..2 }.": [
+                "p(1) q(1) q(2) s(1)\nf(1)=1",
+                "p(1) q(1) q(2) s(1) s(2)\nf(1)=1 f(2)=1",
+                "p(1) q(1) q(2) s(1)\nf(1)=1 f(2)=2",
+            ],
+            "f := 1 :- not not p(f).": ["p(1) q(1) q(2)", "p(1) q(1) q(2)\nf=1"],
+            "f := 1 :- not not f != 2.": ["p(1) q(1) q(2)", "p(1) q(1) q(2)\nf=1"],
+            "f := 1. not not p(f).": ["p(1) q(1) q(2)\nf=1"],
+            "f := 2. not not p(f).": [],
+            "{ f := 1 }. not not p(f).": ["p(1) q(1) q(2)\nf=1"],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(
+                    self.models(f"q(1..2). p(1). {program}"), expected
+                )
+
+    def test_auxiliary_atoms_are_hidden(self):
+        """Models do not contain the auxiliary atoms, whatever the prefix."""
+        program = "q(1). p(1). f := 1. n := #count{ X : q(X), not p(f) }."
+        for prefix in ("F", "A"):
+            with self.subTest(prefix):
+                control = self.control(program, prefix)
+                control.ground()
+                self.assertEqual(
+                    [str(model) for model in control.solve()],
+                    ["p(1) q(1)\nf=1 n=0"],
+                )
+
+    def test_several_programs(self):
+        """Programs parsed into the same control have different auxiliary atoms."""
+        control = self.control("q(1). f := 1. p(1). a :- q(X) : not p(f), q(X).")
+        control.parse_string("f := 1. { b }. n := #count{ X : q(X), not r(f) }.")
+        control.ground()
+        self.assertCountEqual(
+            [str(model) for model in control.solve()],
+            ["a p(1) q(1)\nf=1 n=1", "a b p(1) q(1)\nf=1 n=1"],
+        )
+
+    def test_program_parameters(self):
+        """Grounding a program part repeatedly does not redefine auxiliary atoms."""
+        control = self.control("""
+            q(1..2).
+            #program step(t).
+            f(t) := t.
+            n(t) := #count{ X : q(X), not X < f(t) }.
+            """)
+        control.ground([("base", ())])
+        for step in (1, 2):
+            control.ground([("step", [Number(self.library.library, step)])])
+        self.assertEqual(
+            [str(model) for model in control.solve()],
+            ["q(1) q(2)\nf(1)=1 f(2)=2 n(1)=2 n(2)=1"],
+        )
+
+    def test_head_aggregate_literals(self):
+        """Head aggregates with explicit tuples range over negated literals."""
+        for literal, values in LITERALS.items():
+            rule = f"N = #count{{ X : {literal} : q(X) }} :- n(N). 1 {{ n(0..3) }} 1."
+            with self.subTest(rule):
+                self.assertEqual(
+                    self.models(f"{FACTS} {rule} #show n/1."), [f"n({len(values)})"]
+                )
+
+    def test_set_aggregates(self):
+        """Set aggregates and choices behave like the aggregates they abbreviate.
+
+        Atoms are counted by their values, skipping undefined functions, and
+        comparisons are counted by their variables.
+        """
+        # f(4) is undefined.
+        facts = "q(1..4). f(1..2) := 5. f(3) := 1. { p(5) }. g := 5."
+        cases = {
+            "p(f(X))": ("0,p(f(X))", (0, 1)),
+            "not p(f(X))": ("1,p(f(X))", (2, 1)),
+            "not not p(f(X))": ("2,p(f(X))", (0, 1)),
+            "f(X) != 9": ("3,X", (3, 3)),
+            "f(X) = g": ("3,X", (2, 2)),
+            "f(X) = _": ("3,X", (3, 3)),
+            "not f(X) = g": ("3,X", (2, 2)),
+            "not f(X) != 5": ("3,X", (3, 3)),
+            "not f(X) = _": ("3,X", (1, 1)),
+            "not not f(X) > 3": ("3,X", (2, 2)),
+        }
+        for literal, (terms, counts) in cases.items():
+            # Atoms without negation are chosen and not just counted in a head.
+            rules = [
+                f"n(N) :- N = {{ {literal} : q(X) }}.",
+                f"n(N) :- N = #count{{ {terms} : {literal}, q(X) }}.",
+            ]
+            if literal != "p(f(X))":
+                rules.append(f"N {{ {literal} : q(X) }} N :- n(N). 1 {{ n(0..4) }} 1.")
+            for rule in rules:
+                with self.subTest(rule):
+                    self.assertCountEqual(
+                        self.models(f"{facts} {rule} #show n/1. #show p/1."),
+                        [f"n({counts[0]})", f"n({counts[1]}) p(5)"],
+                    )
+
+    def test_head_definedness(self):
+        """A doubly negated definedness test in a head acts as a constraint."""
+        rule = "not not f(X) = _ :- q(X)."
+        self.assertEqual(
+            self.models(f"q(1..2). f(1..2) := 5. {rule}"), ["q(1) q(2)\nf(1)=5 f(2)=5"]
+        )
+        self.assertEqual(self.models(f"q(1..2). f(1) := 5. {rule}"), [])
