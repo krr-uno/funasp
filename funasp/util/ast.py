@@ -439,17 +439,14 @@ class TermTransformer[T2: ast.terms.TermOrProjection, **P]:
 
     def apply_to_symbol(
         self, symbol: Symbol, location: Location, depth: int, *args: Any, **kwargs: Any
-    ) -> T2 | ast.terms.TermFunction | ast.terms.TermTuple | None:
+    ) -> T2 | ast.terms.TermFunction | None:
         """
         Apply the transformation to a Symbol node.
         """
         transformed = self.transform_func(
             symbol, depth, location, self._apply_recursive, *args, **kwargs
         )
-        if transformed is not None or symbol.type not in (
-            SymbolType.Function,
-            SymbolType.Tuple,
-        ):
+        if transformed is not None or symbol.type != SymbolType.Function:
             return transformed
         return self._transform_symbol_arguments(
             symbol, location, depth + 1, *args, **kwargs
@@ -462,10 +459,10 @@ class TermTransformer[T2: ast.terms.TermOrProjection, **P]:
         child_depth: int,
         *args: Any,
         **kwargs: Any,
-    ) -> ast.terms.TermFunction | ast.terms.TermTuple | None:
+    ) -> ast.terms.TermFunction | None:
         """
-        Recurse into the arguments of a function or tuple symbol at ``child_depth``
-        and rebuild it as a term if any argument was transformed, otherwise return
+        Recurse into a function symbol's arguments at ``child_depth`` and rebuild
+        it as a ``TermFunction`` if any argument was transformed, otherwise return
         ``None``. The rebuilt node carries the (possibly) transformed arguments so
         that callers see the substitutions rather than the original symbol.
         """
@@ -487,8 +484,6 @@ class TermTransformer[T2: ast.terms.TermOrProjection, **P]:
                 new = ast.terms.TermSymbolic(self.library, location, new)
             new_arguments2.append(new)
         arguments_tuple = ast.terms.ArgumentTuple(self.library, new_arguments2)
-        if symbol.type == SymbolType.Tuple:
-            return ast.terms.TermTuple(self.library, location, [arguments_tuple])
         return ast.terms.TermFunction(
             self.library, location, symbol.name, [arguments_tuple]
         )
