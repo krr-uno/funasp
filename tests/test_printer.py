@@ -103,9 +103,7 @@ class TestAstToStr(unittest.TestCase):
             for argument, value in zip((1, 2), values)
         ]
         atom = ast.terms.TermFunction(library, location, "Ff", pool)
-        literal = ast.literals.LiteralSymbolic(
-            library, location, ast.literals.Sign.NoSign, atom
-        )
+        literal = ast.literals.LiteralSymbolic(library, location, ast.literals.Sign.NoSign, atom)
         return ast.statements.StatementRule(
             library, location, ast.head.HeadSimpleLiteral(library, literal), []
         )
