@@ -216,16 +216,12 @@ def _assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
     }
 
 
-def _global_variables(
-    statement: ast.statements.StatementRule | ast.statements.StatementWeakConstraint,
-) -> set[str]:
+def _global_variables(statement: ast.statements.Statement) -> set[str]:
     """Return the variables that are not local to an aggregate or conditional literal."""
     nodes: list[Any] = []
-    literals: list[Any] = [*statement.body]
-    if isinstance(statement, ast.statements.StatementRule):
-        literals.append(statement.head)
-    else:
-        nodes.append(statement.tuple)
+    literals: list[Any] = []
+    # Besides the literals, this includes the tuple of a weak constraint.
+    statement.visit(literals.append)
     for literal in literals:
         if isinstance(
             literal,
