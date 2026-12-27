@@ -153,6 +153,40 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_variables_bound_by_functions(self):
+        """Functions in heads and bounds bind the variables of lifted literals."""
+        facts = "q(1). p(2). f(1) := 5. g(5) := 1. "
+        show = " #show s/1. #show k\\1."
+        cases = {
+            "head": ("s(f(X)) :- p(X+1) : q(Y).", ["s(5)"]),
+            "head, nested": ("s(g(f(X))) :- p(X+1) : q(Y).", ["s(1)"]),
+            "head, negated condition": (
+                "s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+Y) }.",
+                ["s(5)"],
+            ),
+            "assignment": ("k(f(X)) := g(f(X)) :- p(X+1) : q(Y).", ["k(5)=1"]),
+            "bound of a body aggregate": (
+                "s(X) :- f(X) > #count{ Y : q(Y), not p(X+Y) }.",
+                ["s(1)"],
+            ),
+            "bound of a choice": (
+                "{ s(X) : not p(X+3) } g(X).",
+                ["", "s(5)"],
+            ),
+            "weak constraint": (
+                "{ s(2) }. :~ p(X+1) : q(Y); s(2). [f(X)] :~ not s(2). [6]",
+                ["", "s(2)"],
+            ),
+            "assigned variable": (
+                "h(1,1) := 4. s(h(X,N)) :- N = #count{ Y : q(Y) }, "
+                "0 = #count{ Y : q(Y), not p(X+N) }.",
+                ["s(4)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program + show), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]
