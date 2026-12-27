@@ -153,6 +153,42 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_tuples(self):
+        """Functions are evaluated inside tuples without variables.
+
+        The parser folds such tuples into a single symbolic term.
+        """
+        cases = {
+            "atoms": (
+                "f := 1. f(1) := 5. p((f,2)). p((f,)). p(((f(1),f),a)). p(h((f,2))).",
+                ["p((1,2)) p((1,)) p(((5,1),a)) p(h((1,2)))\nf(1)=5 f=1"],
+            ),
+            "values and arguments": (
+                "f := 1. t := (f,2). g((f,2)) := 3.",
+                ["f=1 g((1,2))=3 t=(1,2)"],
+            ),
+            "comparisons": (
+                "f := 1. q :- (f,2) = (1,2). r :- (f,2) != (1,2).",
+                ["q\nf=1"],
+            ),
+            "undefined function": (
+                "{ f := 1 }. p((f,2)). q :- not p((f,2)). c := #count{ (f,2) }.",
+                ["q\nc=0", "p((1,2))\nc=1 f=1"],
+            ),
+            "no function": ("f := 1. p((g,2)). p(()).", ["p((g,2)) p(())\nf=1"]),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(
+                    [self.sort_atoms(m) for m in self.get_models(program)],
+                    [self.sort_atoms(m) for m in expected],
+                )
+
+    @staticmethod
+    def sort_atoms(model: str) -> list[list[str]]:
+        """Sort the atoms in each line of a model."""
+        return [sorted(line.split()) for line in model.split("\n")]
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]

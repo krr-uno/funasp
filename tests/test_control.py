@@ -46,6 +46,69 @@ class TestControl(unittest.TestCase):
             with self.subTest(f"{i}: {file_names}"):
                 self.assert_models(example.files, example.models)
 
+    def test_program_parts(self):
+        """Functions have unique values whichever program parts are grounded."""
+        base = ("base", ())
+        step = [("step", (Number(self.library.library, t),)) for t in (1, 2)]
+        cases = {
+            "ends in another part": (
+                "f := 1. f := 2. #program step(t). q(t).",
+                [[base]],
+                [],
+            ),
+            "in a part before the last": (
+                "#program step(t). f(t) := 1. f(t) := 2. #program check(t). q(t).",
+                [[base], [step[0]]],
+                [],
+            ),
+            "across parts": (
+                "f := 1. #program step(t). f := t. #program check(t). q(t).",
+                [[base], [step[0]], [step[1]]],
+                [],
+            ),
+            "same value across parts": (
+                "f := 1. #program step(t). f := t. #program check(t). q(t).",
+                [[base], [step[0]]],
+                ["f=1"],
+            ),
+            "base after another part": (
+                "#program step(t). f := t. #program base. f := 2.",
+                [[step[0]], [base]],
+                [],
+            ),
+            "renamed parameter": (
+                "f(0) := 0. #program step(t). f(t) := f(t-1)+1. "
+                "#program step(s). g := f(s) :- s = 2.",
+                [[base], [step[0]], [step[1]]],
+                ["f(0)=0 f(1)=1 f(2)=2 g=2"],
+            ),
+        }
+        for name, (program, calls, expected) in cases.items():
+            with self.subTest(name):
+                control = Control(self.library, ["0"])
+                control.parse_string(program)
+                for parts in calls:
+                    control.ground(parts)
+                self.assertEqual([str(model) for model in control.solve()], expected)
+
+    def test_program_parts_rewriting(self):
+        """Constraints are added to the parts that assign the function."""
+        control = Control(self.library, ["0"])
+        control.parse_string("f := 1. #program step(t). g(t) := 1. #program check(t).")
+        self.assertEqual(
+            control.get_rewritten_program(),
+            textwrap.dedent("""\
+                #program base.
+                Ff(1).
+                #program step(t).
+                Fg(t,1).
+                #program check(t).
+                #program base.
+                 :- Ff(_); 1 < #count { V: Ff(V) }.
+                #program step(t).
+                 :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }."""),
+        )
+
     def test_no_rewritten_program(self):
         """The rewritten program is only available after parsing."""
         with self.assertRaisesRegex(ValueError, "No program has been parsed yet"):

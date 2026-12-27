@@ -15,7 +15,7 @@ ASP program, mirroring the old FASP-node pipeline:
    run clingo's statement rewriting, and restore the prefixed literals whose
    unpooled arity is not intensional. Constants and the parameters of the
    current program part are protected from clingo's simplifications.
-3. Append the uniqueness constraints.
+3. Append the uniqueness constraints to the program parts that assign the functions.
 """
 
 from functools import partial
@@ -28,7 +28,7 @@ from funasp.ast import Statement
 from .aggregates import rewrite_assignment_aggregates
 from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
-from .constraints import functional_constraints
+from .constraints import ProgramParts
 from .context import RewriteContext
 from .negated_conditions import lift_negated_conditions
 from .negated_literals import rewrite_negated_body_literals
@@ -65,14 +65,17 @@ def rewrite_statements(
     uniqueness constraints are appended as additional wrapped statements.
     """
     new_statements: list[Statement] = []
+    parts = ProgramParts()
     for stmt in statements:
+        if isinstance(stmt.original, ast.statements.StatementProgram):
+            parts.enter(stmt.original)
         stmt.rewrite(partial(rewrite_some_assignments, context))
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))
         stmt.rewrite(partial(rewrite_negated_body_literals, context))
         for clingo_stmt in stmt.rewritten:
-            context.intensional_functions |= collect_intensional_function_signatures(
-                context, clingo_stmt
-            )
+            functions = collect_intensional_function_signatures(context, clingo_stmt)
+            context.intensional_functions |= functions
+            parts.add(functions)
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
         new_statements.append(stmt)
@@ -87,6 +90,6 @@ def rewrite_statements(
         stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
         stmt.rewrite(partial(restore_non_intensional_functions, context))
 
-    for constraint in functional_constraints(context):
+    for constraint in parts.constraints(context):
         new_statements.append(Statement(context.lib.library, constraint))
     return new_statements

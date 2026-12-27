@@ -6,9 +6,14 @@ For every intensional function ``f/n`` collected during rewriting, a constraint
     :- Ff(X0,...,Xn-1,_), 1 < #count{ V : Ff(X0,...,Xn-1,V) }.
 
 is appended, enforcing that ``f`` takes at most one value per argument tuple.
+
+A constraint only takes effect if the program part it belongs to is grounded, and
+then it covers the atoms known at that point. Hence, every program part gets the
+constraints of the functions that it assigns.
 """
 
-from typing import Iterable
+from dataclasses import dataclass, field
+from typing import Iterable, Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library, Location, Position
@@ -17,6 +22,12 @@ from clingo_funasp.symbol import Number
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import create_body_literal, create_literal
+
+
+def _location(library: Library) -> Location:
+    """Return the location of the generated statements."""
+    position = Position(library, "<functional>", 0, 0)
+    return Location(position, position)
 
 
 def _functional_constraint(
@@ -32,8 +43,7 @@ def _functional_constraint(
     Returns:
         ast.AST: The functional constraint as an AST node.
     """
-    position = Position(library, "<functional>", 0, 0)
-    location = Location(position, position)
+    location = _location(library)
     anonymous_variable = ast.terms.TermVariable(library, location, "_")
     return_variable = ast.terms.TermVariable(library, location, "V")
     if function.arity == 0:
@@ -79,20 +89,64 @@ def _functional_constraint(
     return ast.statements.StatementRule(library, location, head, [lit1, agg])
 
 
-def functional_constraints(
-    context: RewriteContext,
-) -> Iterable[ast.statements.StatementRule]:
-    """
-    Generate functional constraints for intensional functions.
+@dataclass
+class _Part:
+    """A program part and the intensional functions that its rules assign."""
 
-    Args:
-        context (RewriteContext): The rewrite context with the collected
-            intensional functions.
+    name: str
+    parameters: Sequence[str] = ()
+    functions: set[SymbolSignature] = field(default_factory=set)
 
-    Returns:
-        list[ast.AST]: A list of constraints for the functional normal form.
+
+class ProgramParts:
     """
-    return (
-        _functional_constraint(context.lib.library, fun, context.prefix_function)
-        for fun in sorted(context.intensional_functions)
-    )
+    Record which program part assigns which intensional functions.
+
+    As in clingo, parts are identified by their name and number of parameters, and
+    statements before the first ``#program`` directive belong to ``base``.
+    """
+
+    def __init__(self) -> None:
+        """Start in the ``base`` part."""
+        self._current = _Part("base")
+        self._parts = {("base", 0): self._current}
+
+    def enter(self, directive: ast.statements.StatementProgram) -> None:
+        """Continue with the part that a ``#program`` directive selects."""
+        name, parameters = directive.name, directive.arguments
+        self._current = self._parts.setdefault(
+            (name, len(parameters)), _Part(name, parameters)
+        )
+
+    def add(self, functions: Iterable[SymbolSignature]) -> None:
+        """Add functions assigned in the current part."""
+        self._current.functions.update(functions)
+
+    def constraints(self, context: RewriteContext) -> list[ast.statements.Statement]:
+        """
+        Generate the uniqueness constraints to append to the program.
+
+        A ``#program`` directive precedes the constraints of each part other than
+        the one in which the program ends.
+        """
+        library = context.lib.library
+        result: list[ast.statements.Statement] = []
+        assigned = set().union(*(part.functions for part in self._parts.values()))
+        # Functions declared in the context but not assigned belong to ``base``.
+        self._parts[("base", 0)].functions |= context.intensional_functions - assigned
+        current = self._current
+        for part in self._parts.values():
+            if not part.functions:
+                continue
+            if part is not current:
+                result.append(
+                    ast.statements.StatementProgram(
+                        library, _location(library), part.name, part.parameters
+                    )
+                )
+                current = part
+            result.extend(
+                _functional_constraint(library, function, context.prefix_function)
+                for function in sorted(part.functions)
+            )
+        return result
