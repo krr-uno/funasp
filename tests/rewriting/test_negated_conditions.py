@@ -156,18 +156,40 @@ class TestNegatedConditions(unittest.TestCase):
                     self.assertEqual(values, expected)
 
     def test_conditional_literals(self):
-        """Main literals fail for undefined functions but skip undefined arithmetic."""
-        facts = "q(1). q(a). f(1) := 2. p(2)."
-        for literal, expected in (
-            ("p(f(X))", False),
-            ("f(X) != 5", False),
-            ("f(X) = 2", False),
-            ("f(X) = _", False),
-            ("p(X+1)", True),
+        """Main literals fail for undefined functions and undefined arithmetic."""
+        for literal, holds, fails in (
+            ("p(f(X))", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("f(X) != 5", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("f(X) = 2", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
+            ("p(X+1)", "", "q(a)."),
+            ("not not p(X+1)", "", "q(a)."),
+            ("X+1 != 5", "", "q(a)."),
+            ("p(6/(X+1))", "", "q(-1)."),
+            ("p(|X|+1)", "", "q(a)."),
+            ("p(X+(1;2))", "", "q(a)."),
+            ("p(X..4)", "", "q(a)."),
+            ("p((X;2)+n)", "", "q(a)."),
+            ("p(f(X)+1)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
+            ("p(f(X)..3)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
+            ("f(X+1) = 2", "f(2) := 2. f(3) := 2.", "f(2) := 2. f(3) := 2. q(a)."),
         ):
-            with self.subTest(literal=literal):
-                models = self.models(f"{facts} ok :- {literal} : q(X). #show ok/0.")
-                self.assertEqual(models, ["ok" if expected else ""])
+            for facts, expected in ((holds, "ok"), (fails, "")):
+                with self.subTest(literal=literal, facts=facts):
+                    models = self.models(
+                        "#const n=1. q(1..2). p(1..4). f(0) := 0. "
+                        f"{facts} ok :- {literal} : q(X). #show ok/0."
+                    )
+                    self.assertEqual(models, [expected])
+
+    def test_conditional_literals_rewriting(self):
+        """Undefined arithmetic in a main literal is excluded by an auxiliary atom."""
+        self.assertRewritten(
+            "a(Y) :- r(Y), p(X+Y) : q(X).",
+            """
+            a(Y) :- r(Y); p(1*__A_0+0): q(X), __A_0=X+Y; AUX1(X,Y): q(X).
+            AUX1(X,Y) :- q(X); r(Y); __A_1=X+Y.
+            """,
+        )
 
     def test_theory_atoms(self):
         """Theory atoms are left unchanged."""

@@ -110,11 +110,12 @@ n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a fat
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
 a number. Clingo ignores such an `X` instead.
 
-A conditional literal without negation fails if a function in its main literal is
-undefined. Undefined arithmetic is ignored there, as in clingo:
+A conditional literal without negation fails if a function or an arithmetic
+operation in its main literal is undefined:
 
 ```prolog
 ok :- rich(father(X)) : person(X).                      % false if some X has no father
+ok :- small(X+1) : value(X).                            % false if some X is not a number
 ```
 
 ### Showing functions

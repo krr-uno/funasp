@@ -23,6 +23,11 @@ choices, head aggregates and optimization statements. In disjunctive heads, only
 literals without intensional functions are lifted, since the others are rejected
 there.
 
+Clingo also drops the instances of ``p(X+1) : q(X)`` where ``X+1`` is undefined. Like
+``p(f(X)) : q(X)``, which fails if ``f(X)`` is undefined, this literal has to fail.
+Hence, ``AUXi(X) : q(X)`` is added to the body, with the auxiliary rule
+``AUXi(X) :- X+1 = _, q(X).``
+
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
 variables. To get the result of the abbreviated aggregate:
@@ -44,6 +49,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 
 from clingo_funasp import ast, symbol
+from clingo_funasp.core import Library
 from clingo_funasp.symbol import SymbolType
 
 from funasp.ast._rewritings.collectors import collect_variables
@@ -52,7 +58,12 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
-from funasp.util.ast import AST, FreshVariableGenerator, create_literal
+from funasp.util.ast import (
+    AST,
+    FreshVariableGenerator,
+    create_literal,
+    make_equation,
+)
 
 _Condition = Sequence[ast.literals.Literal]
 _Body = Sequence[ast.body.BodyLiteral]
@@ -106,6 +117,74 @@ def _has_partial_arithmetic(node: AST) -> bool:
 
     visit(node)
     return found
+
+
+def _has_several_values(node: AST) -> bool:
+    """Return whether a term contains an interval or a pool."""
+    found = (
+        isinstance(node, ast.terms.TermBinaryOperation)
+        and node.operator_type == ast.terms.BinaryOperator.Interval
+    ) or (
+        isinstance(
+            node, ast.terms.TermAbsolute | ast.terms.TermFunction | ast.terms.TermTuple
+        )
+        and len(node.pool) > 1
+    )
+
+    def visit(node: AST) -> None:
+        nonlocal found
+        found = found or _has_several_values(node)
+
+    if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+        node.visit(visit)
+    return found
+
+
+def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]:
+    """
+    Return arithmetic terms that are defined if the ones in the literal are.
+
+    A term with an interval or a pool stands for several values. Clingo handles
+    them, so only the parts of such a term are required to be numbers. For
+    ``X..Y+1`` these are ``X+0`` and ``Y+1``.
+    """
+    result: list[Any] = []
+
+    def visit(node: Any, is_operand: bool) -> None:
+        if _is_number(node):
+            return
+        if isinstance(
+            node,
+            ast.terms.TermAbsolute
+            | ast.terms.TermBinaryOperation
+            | ast.terms.TermUnaryOperation,
+        ):
+            if _has_several_values(node):
+                node.visit(visit, True)
+            else:
+                result.append(node)
+            return
+        if is_operand and isinstance(
+            node,
+            ast.terms.TermFunction | ast.terms.TermSymbolic | ast.terms.TermVariable,
+        ):
+            zero = ast.terms.TermSymbolic(
+                library, node.location, symbol.Number(library, 0)
+            )
+            result.append(
+                ast.terms.TermBinaryOperation(
+                    library, node.location, node, ast.terms.BinaryOperator.Plus, zero
+                )
+            )
+            return
+        if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+            is_operand = is_operand and isinstance(
+                node, ast.terms.TermTuple | ast.terms.ArgumentTuple
+            )
+            node.visit(visit, is_operand)
+
+    visit(literal, False)
+    return result
 
 
 def _is_positive(literal: ast.body.BodyLiteral) -> bool:
@@ -380,6 +459,29 @@ class _ConditionLifter:
                 return node.update(self.library, elements=elements)
         return node
 
+    def _definedness_literals(
+        self, node: ast.body.BodyConditionalLiteral, body: _Body
+    ) -> list[ast.body.BodyLiteral]:
+        """Require the arithmetic terms in the main literal to be defined."""
+        if node.literal.sign == ast.literals.Sign.Single:
+            return []
+        terms = _partial_terms(self.library, node.literal)
+        if not terms:
+            return []
+        anonymous = ast.terms.TermVariable(
+            self.library, node.location, "_", anonymous=True
+        )
+        rule_body: list[ast.body.BodyLiteral] = [
+            ast.body.BodySimpleLiteral(
+                self.library,
+                make_equation(self.library, node.location, term, anonymous),
+            )
+            for term in terms
+        ]
+        rule_body.extend(self._binding_literals(node.literal, node.condition, body))
+        atom = self._add_rule(node.location, _variables(terms), rule_body)
+        return [node.update(self.library, literal=atom)]
+
     def _rewrite_disjunction(
         self, node: ast.head.HeadDisjunction, body: _Body
     ) -> ast.head.HeadDisjunction:
@@ -445,12 +547,15 @@ class _ConditionLifter:
             return statement
         body = list(statement.body)
         update: dict[str, Any] = {}
-        new_body = [
-            self._rewrite_node(literal, [*body[:i], *body[i + 1 :]])
-            for i, literal in enumerate(body)
-        ]
-        if any(new is not old for new, old in zip(new_body, body)):
-            update["body"] = new_body
+        new_body: list[ast.body.BodyLiteral] = []
+        definedness: list[ast.body.BodyLiteral] = []
+        for i, literal in enumerate(body):
+            others = [*body[:i], *body[i + 1 :]]
+            new_body.append(self._rewrite_node(literal, others))
+            if isinstance(new_body[-1], ast.body.BodyConditionalLiteral):
+                definedness.extend(self._definedness_literals(new_body[-1], others))
+        if definedness or any(new is not old for new, old in zip(new_body, body)):
+            update["body"] = [*new_body, *definedness]
         if isinstance(statement, ast.statements.StatementRule):
             head = self._rewrite_node(statement.head, body)
             if head is not statement.head:
