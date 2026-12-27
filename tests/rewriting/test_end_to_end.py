@@ -153,6 +153,36 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_pools_with_functions(self):
+        """An undefined function in a pool does not affect the other entries."""
+        choice = "{ f := 1 }. q(2). g(2) := 5. #show r/1. #show a/0. "
+        cases = {
+            "head": ("r(f;2).", ["r(2)", "r(1) r(2)"]),
+            "body": ("a :- q(f;2).", ["a", "a"]),
+            "negated body": ("a :- not q(f;3).", ["a", "a"]),
+            "doubly negated body": ("a :- not not q(f;3).", ["", ""]),
+            "comparison": ("r(X) :- X = (f;2).", ["r(2)", "r(1) r(2)"]),
+            "nested": ("r(g(f;2)).", ["r(5)", "r(5)"]),
+            "pool in a pool": (
+                "r(((f;3),4;5)).",
+                ["r((3,4)) r(5)", "r((1,4)) r((3,4)) r(5)"],
+            ),
+            "absolute value": ("r(|f;-2|).", ["r(2)", "r(1) r(2)"]),
+            "aggregate element": (
+                "r(X) :- X = #count{ Y : Y = (f;2) }.",
+                ["r(1)", "r(2)"],
+            ),
+            "aggregate bound": ("a :- (f;2) < #sum{ 3 }.", ["a", "a"]),
+            "head aggregate": ("2 { r(f;2) }.", ["r(1) r(2)"]),
+            "condition": ("a :- q(2) : q(f;2).", ["a", "a"]),
+            "conditional literal": ("a :- q(f;2) : g(2) = 5.", ["", ""]),
+            "weak constraint": (":~ q(2). [(-f;2),7]", ["", ""]),
+            "minimize": ("#minimize{ X : X = (-f;2) }.", ["", ""]),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(choice + program), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]
