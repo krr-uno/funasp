@@ -27,13 +27,22 @@ class Control:
         options: Sequence[str] = (),
         prefix: str = "F",
         clingo_control: Optional[clingo_funasp.control.Control] = None,
+        *,
+        show_assignments: bool = False,
     ):
-        """Initialize the Control instance."""
+        """
+        Initialize the Control instance.
+
+        If ``show_assignments`` is set, functions are shown as assignments that
+        clingo's text output prints in their own section, instead of as prefixed
+        atoms. This requires that the whole program is parsed in one call.
+        """
         self.library = library
         self.clingo_control = clingo_control or clingo_funasp.control.Control(
             library.library, options, logger=library.clingo_logger
         )
         self.prefix = prefix
+        self._show_assignments = show_assignments
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
@@ -45,6 +54,7 @@ class Control:
             self.prefix,
             constants=self.clingo_control.const_map,
             known_functions=self._functions,
+            show_assignments=self._show_assignments,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)

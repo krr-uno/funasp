@@ -16,6 +16,7 @@ ASP program, mirroring the old FASP-node pipeline:
    unpooled arity is not intensional. Constants and the parameters of the
    current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints to the program parts that assign the functions.
+   If requested by the context, show assignments as terms that clingo prints as such.
 """
 
 from functools import partial
@@ -35,6 +36,7 @@ from .negated_literals import rewrite_negated_body_literals
 from .pools import expand_pools
 from .prefixes import rename_prefixes
 from .restore import restore_non_intensional_functions
+from .show_assignments import select_shown_functions
 from .some_assignments import rewrite_some_assignments
 from .unnesting import unnest_statement
 
@@ -93,6 +95,11 @@ def rewrite_statements(
         stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
         stmt.rewrite(partial(restore_non_intensional_functions, context))
 
-    for constraint in parts.constraints(context):
+    shown = (
+        select_shown_functions(context, new_statements)
+        if context.show_assignments
+        else ()
+    )
+    for constraint in parts.constraints(context, shown):
         new_statements.append(Statement(context.lib.library, constraint))
     return new_statements

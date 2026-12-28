@@ -23,6 +23,7 @@ class RewriteContext:
         intensional_functions: set[SymbolSignature] | None = None,
         constants: Iterable[str] = (),
         known_functions: Iterable[SymbolSignature] = (),
+        show_assignments: bool = False,
     ):
         """
         Initialize the RewriteContext instance.
@@ -30,9 +31,11 @@ class RewriteContext:
         ``constants`` are the names of the constants defined outside of the
         statements to rewrite, e.g., with the option ``-c``. ``known_functions``
         are the intensional functions assigned outside of these statements, whose
-        uniqueness constraints have been added there.
+        uniqueness constraints have been added there. ``show_assignments`` shows
+        functions as assignments instead of prefixed atoms.
         """
         self.lib = lib
+        self.show_assignments = show_assignments
         self.prefix_function = prefix_function
         self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
         self.ctx.project_anonymous = True
@@ -42,6 +45,8 @@ class RewriteContext:
         #: Functions that need a uniqueness constraint in the rewritten program.
         self.constrained_functions = set(self.intensional_functions)
         self.intensional_functions.update(known_functions)
+        #: Predicates added by the rewriting, in the order of their creation.
+        self.auxiliary_predicates: list[SymbolSignature] = []
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
 

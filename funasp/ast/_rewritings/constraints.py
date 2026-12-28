@@ -9,17 +9,22 @@ is appended, enforcing that ``f`` takes at most one value per argument tuple.
 
 A constraint only takes effect if the program part it belongs to is grounded, and
 then it covers the atoms known at that point. Hence, every program part gets the
-constraints of the functions that it assigns.
+constraints of the functions that it assigns. The same holds for the statements that
+show assignments (see ``show_assignments.py``).
 """
 
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Collection, Iterable, Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library, Location, Position
 from clingo_funasp.symbol import Number
 
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.show_assignments import (
+    hide_atoms,
+    show_assignment,
+)
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import create_body_literal, create_literal
 
@@ -122,15 +127,34 @@ class ProgramParts:
         """Add functions assigned in the current part."""
         self._current.functions.update(functions)
 
-    def constraints(self, context: RewriteContext) -> list[ast.statements.Statement]:
+    def constraints(
+        self, context: RewriteContext, shown: Collection[SymbolSignature] = ()
+    ) -> list[ast.statements.Statement]:
         """
         Generate the uniqueness constraints to append to the program.
+
+        The assignments of the functions in ``shown`` are shown in the parts that
+        assign them.
 
         A ``#program`` directive precedes the constraints of each part other than
         the one in which the program ends.
         """
         library = context.lib.library
-        result: list[ast.statements.Statement] = []
+        location = _location(library)
+        result: list[ast.statements.Statement] = [
+            hide_atoms(
+                library,
+                location,
+                f"{context.prefix_function}{function.name}",
+                function.arity + 1,
+            )
+            for function in sorted(shown)
+        ]
+        if context.show_assignments:
+            result.extend(
+                hide_atoms(library, location, name, arity)
+                for name, arity in context.auxiliary_predicates
+            )
         assigned = set().union(*(part.functions for part in self._parts.values()))
         # Functions declared in the context but not assigned belong to ``base``.
         self._parts[("base", 0)].functions |= context.constrained_functions - assigned
@@ -141,12 +165,16 @@ class ProgramParts:
             if part is not current:
                 result.append(
                     ast.statements.StatementProgram(
-                        library, _location(library), part.name, part.parameters
+                        library, location, part.name, part.parameters
                     )
                 )
                 current = part
             result.extend(
                 _functional_constraint(library, function, context.prefix_function)
                 for function in sorted(part.functions)
+            )
+            result.extend(
+                show_assignment(context, location, function)
+                for function in sorted(part.functions.intersection(shown))
             )
         return result
