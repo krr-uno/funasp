@@ -1,6 +1,8 @@
 from typing import Iterable
 
+from clingo_funasp import ast
 from clingo_funasp.ast import RewriteContext as ClingoRewriteContext
+from clingo_funasp.theory import Theory
 
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.core import Library
@@ -24,6 +26,8 @@ class RewriteContext:
         constants: Iterable[str] = (),
         known_functions: Iterable[SymbolSignature] = (),
         show_assignments: bool = False,
+        theories: Iterable[ast.statements.StatementTheory] = (),
+        theory: Theory | None = None,
     ):
         """
         Initialize the RewriteContext instance.
@@ -32,7 +36,9 @@ class RewriteContext:
         statements to rewrite, e.g., with the option ``-c``. ``known_functions``
         are the intensional functions assigned outside of these statements, whose
         uniqueness constraints have been added there. ``show_assignments`` shows
-        functions as assignments instead of prefixed atoms.
+        functions as assignments instead of prefixed atoms. ``theories`` are the
+        theory definitions given outside of the statements, and ``theory`` is the
+        solver that rewrites the theory atoms, if any.
         """
         self.lib = lib
         self.show_assignments = show_assignments
@@ -49,6 +55,20 @@ class RewriteContext:
         self.auxiliary_predicates: list[SymbolSignature] = []
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
+        self.theory = theory
+        #: Theory atoms that are directives, which do not depend on rule bodies.
+        self.theory_directives: set[SymbolSignature] = set()
+        for definition in theories:
+            self.add_theory(definition)
+
+    def add_theory(self, definition: ast.statements.StatementTheory) -> None:
+        """Add a theory definition, which clingo needs to rewrite theory atoms."""
+        self.ctx.add_theory(definition)
+        self.theory_directives.update(
+            SymbolSignature(atom.name, atom.arity)
+            for atom in definition.atoms
+            if atom.atom_type == ast.statements.TheoryAtomType.Directive
+        )
 
     def set_program_parameters(self, parameters: Iterable[str]) -> None:
         """
