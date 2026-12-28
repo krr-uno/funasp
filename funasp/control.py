@@ -36,7 +36,6 @@ class Control:
         self.prefix = prefix
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
-        self._unconstrained_functions: dict[SymbolSignature, str] = {}
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
 
     def _join(self, statements: Sequence[Statement]) -> None:
@@ -46,7 +45,6 @@ class Control:
             self.prefix,
             constants=self.clingo_control.const_map,
             known_functions=self._functions,
-            unconstrained_functions=self._unconstrained_functions,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -58,7 +56,6 @@ class Control:
             str(s) for wrapper in rewritten for s in wrapper.rewritten
         )
         self._functions = rewrite_ctx.intensional_functions
-        self._unconstrained_functions = rewrite_ctx.unconstrained_functions
 
     def parse_files(self, files: Sequence[str]) -> None:
         """

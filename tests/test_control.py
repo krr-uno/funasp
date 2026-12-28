@@ -101,13 +101,15 @@ class TestControl(unittest.TestCase):
             textwrap.dedent("""\
                 #program base.
                 Ff(1).
+                AUX1.
                 #program step(t).
                 Fg(t,1).
+                AUX2(t,t).
                 #program check(t).
                 #program base.
-                 :- Ff(_); 1 < #count { V: Ff(V) }.
+                 :- AUX1; 1 < #count { V: Ff(V) }.
                 #program step(t).
-                 :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }."""),
+                 :- AUX2(X0,t); 1 < #count { V: Fg(X0,V) }."""),
         )
 
     def test_long_prefix(self):
@@ -155,26 +157,18 @@ class TestControl(unittest.TestCase):
         control.ground()
         self.assertEqual([str(model) for model in control.solve()], ["p(f)"])
 
-    def test_left_out_constraints_of_earlier_calls(self):
-        """A constraint that was left out is added if the function is assigned again."""
+    def test_function_assigned_in_several_parts(self):
+        """Values are unique if parts are grounded and solved one after the other."""
         control = Control(self.library, ["0"])
-        control.parse_string("f := #some{1;2}.")
-        self.assertNotIn("{ V: Ff(V) }", control.get_rewritten_program())
-        control.parse_string("#program step(t). f := t.")
-        self.assertEqual(
-            control.get_rewritten_program(),
-            textwrap.dedent("""\
-                #program step(t).
-                Ff(t).
-                #program base.
-                 :- Ff(_); 1 < #count { V: Ff(V) }.
-                #program step(t).
-                 :- Ff(_); 1 < #count { V: Ff(V) }."""),
+        control.parse_string(
+            "{ a(1..2) }. f := 0 :- a(0). #program step(t). f := t :- a(t)."
         )
-        # The part that contains the first assignment is grounded last.
-        control.ground([("step", (Number(self.library.library, 1),))])
         control.ground()
-        self.assertEqual([str(model) for model in control.solve()], ["f=1"])
+        self.assertEqual(len(list(control.solve())), 4)
+        expected = [4, 3]
+        for step, number in enumerate(expected, start=1):
+            control.ground([("step", (Number(self.library.library, step),))])
+            self.assertEqual(len(list(control.solve())), number)
 
     def test_search_without_conflicts(self):
         """Requiring a value for many arguments does not lead to conflicts.
@@ -182,13 +176,19 @@ class TestControl(unittest.TestCase):
         With one conflict for each argument, the search for the first answer set
         takes quadratic time.
         """
-        for rule in (
+        choice = "{ f(X) := A : A=1..10 }"
+        for program in (
             "f(X) := #some{1..10} :- X=1..100.",
-            "1 { f(X) := A : A=1..10 } 1 :- X=1..100.",
+            "f(X) := #some{1..10} :- X=1..100. f(0) := 1.",
+            "f(X) := #some{1..10} :- q(X,Y). q(X,1..2) :- X=1..100.",
+            f"1 {choice} 1 :- X=1..100.",
+            f"{choice} :- X=1..100. :- X=1..100, not f(X)=_.",
+            "f(X) := #some{1..10} :- X=1..100. g(X) := f(X) :- X=1..100.",
+            "{ q(1..100) }. f(X) := #some{1..10} :- q(X). f(X) := 0 :- X=1..100, not q(X).",
         ):
-            with self.subTest(rule=rule):
+            with self.subTest(program):
                 control = Control(self.library, ["1", "--stats"])
-                control.parse_string(rule)
+                control.parse_string(program)
                 control.ground()
                 self.assertEqual(len(list(control.solve())), 1)
                 solvers = control.clingo_control.stats["solving"]["solvers"]

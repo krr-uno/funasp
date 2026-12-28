@@ -120,55 +120,59 @@ class TestNegatedConditions(unittest.TestCase):
             q(1).
             p(2).
             Ff(1,5).
+            AUX1(1).
             Fg(5,1).
+            AUX2(5).
             Fh(1,1,4).
+            AUX3(1,1).
             """
         cases = {
             "function in the head": (
                 "s(f(X)) :- p(X+1) : q(Y).",
                 """
-                s(FUN) :- Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                s(FUN) :- Ff(X,FUN); p(1*X+1): q(Y); AUX4(X): q(Y).
+                AUX4(X) :- q(*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["s(5)"],
             ),
             "nested functions in the head": (
                 "s(g(f(X))) :- p(X+1) : q(Y).",
                 """
-                s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); p(1*X+1): q(Y); AUX4(X): q(Y).
+                AUX4(X) :- q(*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["s(1)"],
             ),
             "function in the head and negated condition": (
                 "s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+Y) }.",
                 """
-                s(FUN) :- Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X,Y) }.
-                AUX1(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
+                s(FUN) :- Ff(X,FUN); 0 = #count { Y: q(Y), not AUX4(X,Y) }.
+                AUX4(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
                 """,
                 ["s(5)"],
             ),
             "argument and value of an assignment": (
                 "k(f(X)) := g(f(X)) :- p(X+1) : q(Y).",
                 """
-                Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); Ff(X,*); __A_0=1*X+1.
+                Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX4(X): q(Y).
+                AUX5(FUN) :- Fg(FUN2,*); Ff(X,FUN); Ff(X,FUN2); p(1*X+1): q(Y); AUX4(X): q(Y).
+                AUX4(X) :- q(*); Ff(X,*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["k(5)=1"],
             ),
             "bound of a body aggregate": (
                 "s(X) :- f(X) > #count{ Y : q(Y), not p(X+Y) }.",
                 """
-                s(X) :- Ff(X,FUN); FUN > #count { Y: q(Y), not AUX1(X,Y) }.
-                AUX1(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
+                s(X) :- Ff(X,FUN); FUN > #count { Y: q(Y), not AUX4(X,Y) }.
+                AUX4(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
                 """,
                 ["s(1)"],
             ),
             "bound of a choice": (
                 "{ s(X) : not p(X+3) } g(X).",
                 """
-                #count { 0,s(X): s(X): not AUX1(X) } <= FUN :- Fg(X,FUN).
-                AUX1(X) :- p(1*X+3); Fg(X,*).
+                #count { 0,s(X): s(X): not AUX4(X) } <= FUN :- Fg(X,FUN).
+                AUX4(X) :- p(1*X+3); Fg(X,*).
                 """,
                 ["", "s(5)"],
             ),
@@ -176,8 +180,8 @@ class TestNegatedConditions(unittest.TestCase):
                 "{ s(2) }. :~ p(X+1) : q(Y); s(2). [f(X)] :~ not s(2). [6]",
                 """
                 #count { 0,s(2): s(2) }.
-                :~ s(2); Ff(X,FUN); p(1*X+1): q(*); AUX1(X): q(*). [FUN]
-                AUX1(X) :- q(*); s(2); Ff(X,*); __A_0=1*X+1.
+                :~ s(2); Ff(X,FUN); p(1*X+1): q(*); AUX4(X): q(*). [FUN]
+                AUX4(X) :- q(*); s(2); Ff(X,*); __A_0=1*X+1.
                 :~ #false: s(2). [6]
                 """,
                 ["", "s(2)"],
@@ -185,9 +189,9 @@ class TestNegatedConditions(unittest.TestCase):
             "variable assigned by an aggregate": (
                 "s(h(X,N)) :- N = #count{ Y : q(Y) }, 0 = #count{ Y : q(Y), not p(X+N) }.",
                 """
-                s(FUN) :- N = #count { Y: q(Y) }; Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX2(N,X) }.
-                AUX1(N,X) :- Fh(X,N,*); N = #count { Y: q(Y) }.
-                AUX2(N,X) :- p(1*__A_0+0); q(*); AUX1(N,X); __A_0=X+N.
+                s(FUN) :- N = #count { Y: q(Y) }; Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX5(N,X) }.
+                AUX4(N,X) :- Fh(X,N,*); N = #count { Y: q(Y) }.
+                AUX5(N,X) :- p(1*__A_0+0); q(*); AUX4(N,X); __A_0=X+N.
                 """,
                 ["s(4)"],
             ),
@@ -217,11 +221,11 @@ class TestNegatedConditions(unittest.TestCase):
                 self.library = Library()  # Restart the numbering of AUX.
                 program = self.control(f"f(1) := 5. {directive}")
                 self.assertIn(
-                    f"{rewritten} p(1*X+1): q(*); AUX1(X): q(*).",
+                    f"{rewritten} p(1*X+1): q(*); AUX2(X): q(*).",
                     program.get_rewritten_program() or "",
                 )
                 self.assertIn(
-                    "AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.",
+                    "AUX2(X) :- q(*); Ff(X,*); __A_0=1*X+1.",
                     program.get_rewritten_program() or "",
                 )
 
@@ -231,8 +235,10 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 2. n := #count{ X : q(X,Y), not p(f(X),_), not r(X) }.",
             """
             Ff(1,2).
-            Fn(W) :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
-            AUX1(X) :- p(FUN,*); Ff(X,FUN).
+            AUX1(1).
+            Fn(W) :- W = #count { X: q(X,*), not AUX2(X), not r(X) }.
+            AUX3 :- W = #count { X: q(X,*), not AUX2(X), not r(X) }.
+            AUX2(X) :- p(FUN,*); Ff(X,FUN).
             """,
         )
 
@@ -371,8 +377,9 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 2. s(Y) :- r(Y), not t(Y), 1 <= #count{ X : q(X), not f(X) < Y }.",
             """
             Ff(1,2).
-            s(Y) :- r(Y); #false: t(Y); 1 <= #count { X: q(X), not AUX1(X,Y) }.
-            AUX1(X,Y) :- q(X); r(Y); Ff(X,FUN); FUN<Y.
+            AUX1(1).
+            s(Y) :- r(Y); #false: t(Y); 1 <= #count { X: q(X), not AUX2(X,Y) }.
+            AUX2(X,Y) :- q(X); r(Y); Ff(X,FUN); FUN<Y.
             """,
         )
 
@@ -389,9 +396,10 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 1." + rule,
             """
             Ff(1,1).
-            s(K,M) :- K = #count { X: r(X) }; r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
-            AUX1(K) :- r(Y); K = #count { X: r(X) }; Y>1.
-            AUX2(K,X) :- q(X); AUX1(K); Ff(X,FUN); FUN<K.
+            AUX1(1).
+            s(K,M) :- K = #count { X: r(X) }; r(Y); Y>1; M = #count { X: q(X), not AUX3(K,X) }.
+            AUX2(K) :- r(Y); K = #count { X: r(X) }; Y>1.
+            AUX3(K,X) :- q(X); AUX2(K); Ff(X,FUN); FUN<K.
             """,
         )
         self.assertEqual(
