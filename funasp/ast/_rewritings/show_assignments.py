@@ -8,7 +8,8 @@ gets the statement
 
     #show __csp(f(X0,...,Xn-1),V): Ff(X0,...,Xn-1,V).
 
-and the atoms over ``Ff/n+1`` are not shown themselves. The symbol is the one that
+and the atoms over ``Ff/n+1`` are not shown themselves. Neither are those over the
+auxiliary predicates that the rewriting adds. The symbol is the one that
 clingcon uses for the values of its variables.
 
 As in clingo, all functions are shown unless the program selects what to show with
@@ -68,12 +69,12 @@ def select_shown_functions(
     return context.intensional_functions - hidden if show_all else selected
 
 
-def hide_function_atoms(
-    library: Library, location: Location, function: SymbolSignature, prefix: str
+def hide_atoms(
+    library: Library, location: Location, name: str, arity: int
 ) -> ast.statements.StatementShowSignature:
-    """Generate ``#show Ff/n+1. [false]``, which leaves other atoms alone."""
+    """Generate ``#show name/arity. [false]``, which leaves other atoms alone."""
     return ast.statements.StatementShowSignature(
-        library, location, f"{prefix}{function.name}", function.arity + 1, value=False
+        library, location, name, arity, value=False
     )
 
 

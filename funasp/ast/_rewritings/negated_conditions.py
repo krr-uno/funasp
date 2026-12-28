@@ -66,7 +66,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
-from funasp.ast._rewritings.types import StatementWithBody
+from funasp.ast._rewritings.types import StatementWithBody, SymbolSignature
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
@@ -388,12 +388,14 @@ class _ConditionLifter:
             ast.terms.TermVariable(self.library, location, name)
             for name in sorted(variables)
         )
+        name = self.context.lib.fresh_auxiliary_name()
+        self.context.auxiliary_predicates.append(SymbolSignature(name, len(arguments)))
         atom = create_literal(
             self.library,
             ast.terms.TermFunction(
                 self.library,
                 location,
-                self.context.lib.fresh_auxiliary_name(),
+                name,
                 [ast.terms.ArgumentTuple(self.library, arguments)],
             ),
         )

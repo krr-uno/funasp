@@ -22,7 +22,7 @@ from clingo_funasp.symbol import Number
 
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.show_assignments import (
-    hide_function_atoms,
+    hide_atoms,
     show_assignment,
 )
 from funasp.ast._rewritings.types import SymbolSignature
@@ -142,9 +142,19 @@ class ProgramParts:
         library = context.lib.library
         location = _location(library)
         result: list[ast.statements.Statement] = [
-            hide_function_atoms(library, location, function, context.prefix_function)
+            hide_atoms(
+                library,
+                location,
+                f"{context.prefix_function}{function.name}",
+                function.arity + 1,
+            )
             for function in sorted(shown)
         ]
+        if context.show_assignments:
+            result.extend(
+                hide_atoms(library, location, name, arity)
+                for name, arity in context.auxiliary_predicates
+            )
         assigned = set().union(*(part.functions for part in self._parts.values()))
         # Functions declared in the context but not assigned belong to ``base``.
         self._parts[("base", 0)].functions |= context.constrained_functions - assigned
