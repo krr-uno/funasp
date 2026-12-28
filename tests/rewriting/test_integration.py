@@ -67,6 +67,51 @@ class TestRewriteStatements(unittest.TestCase):
         )
         self.assertEqual(transformed_str, expected_program)
 
+    def test_aggregate_assignment_pool(self):
+        """An aggregate assignment to a pool assigns each function term."""
+        self.assertTransformEqual(
+            "f(a;X,b) := #sum{ Y : d(X,Y) } :- e(X).",
+            """
+            Ff(a,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            Ff(X,b,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }.
+            """,
+        )
+
+    def test_aggregate_assignment_nested_pool(self):
+        """Pools nested in the arguments of an aggregate assignment are expanded."""
+        unary = ":- Ff(X0,_); 1 < #count { V: Ff(X0,V) }."
+        binary = ":- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }."
+        cases = {
+            "f((1;3)*2) := #sum{ Y : d(Y) }.": f"""
+                Ff(2,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(6,W) :- W = #sum {{ Y: d(Y) }}.
+                {unary}
+                """,
+            "f((1;3)*2;7) := #sum{ Y : d(Y) }.": f"""
+                Ff(2,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(6,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(7,W) :- W = #sum {{ Y: d(Y) }}.
+                {unary}
+                """,
+            "f(g((1;3)),(4;5)) := #sum{ Y : d(Y) }.": f"""
+                Ff(g(1),4,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(g(3),4,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(g(1),5,W) :- W = #sum {{ Y: d(Y) }}.
+                Ff(g(3),5,W) :- W = #sum {{ Y: d(Y) }}.
+                {binary}
+                """,
+            "f((1;3)*X) := #sum{ Y : d(X,Y) } :- e(X).": f"""
+                Ff(1*X+0,W) :- e(X); W = #sum {{ Y: d(X,Y) }}.
+                Ff(3*X+0,W) :- e(X); W = #sum {{ Y: d(X,Y) }}.
+                {unary}
+                """,
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertTransformEqual(program, expected)
+
     def test_to_asp(self):
         """Test to asp."""
         self.assertTransformEqual(
