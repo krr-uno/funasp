@@ -17,7 +17,8 @@ ASP program, mirroring the old FASP-node pipeline:
    unpooled arity is not intensional. Constants and the parameters of the
    current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints to the program parts that assign the functions.
-   If requested by the context, show assignments as terms that clingo prints as such.
+   Add constraints telling clasp which functions are surely defined where the program
+   tests it. If requested by the context, show assignments as terms that clingo prints as such.
 """
 
 from functools import partial
@@ -88,6 +89,16 @@ def rewrite_statements(
         if isinstance(stmt.original, ast.statements.StatementTheory):
             context.add_theory(stmt.original)
         new_statements.append(stmt)
+
+    def finish(stmt: Statement) -> None:
+        """Apply the steps that turn functions into prefixed atoms."""
+        stmt.rewrite(partial(unnest_statement, context))
+        stmt.rewrite(partial(rename_prefixes, context))
+        stmt.rewrite(partial(prefix_comparisons, context))
+        stmt.rewrite(partial(rewrite_theory_atoms, context))
+        stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
+        stmt.rewrite(partial(restore_non_intensional_functions, context))
+
     context.set_program_parameters(())
     parts.restart()
     for stmt in new_statements:
@@ -97,12 +108,17 @@ def rewrite_statements(
         stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(derive_assigned_terms, context, parts))
-        stmt.rewrite(partial(unnest_statement, context))
-        stmt.rewrite(partial(rename_prefixes, context))
-        stmt.rewrite(partial(prefix_comparisons, context))
-        stmt.rewrite(partial(rewrite_theory_atoms, context))
-        stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
-        stmt.rewrite(partial(restore_non_intensional_functions, context))
+    parts.select_guarantees()
+    context.set_program_parameters(())
+    parts.restart()
+    parts.enter_final()
+    for stmt in new_statements:
+        if isinstance(stmt.original, ast.statements.StatementProgram):
+            context.set_program_parameters(stmt.original.arguments)
+            parts.enter(stmt.original)
+            parts.enter_final()
+        finish(stmt)
+    parts.add_guarantees(finish)
 
     shown = (
         select_shown_functions(context, new_statements)

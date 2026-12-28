@@ -221,6 +221,32 @@ class TestControl(unittest.TestCase):
                     ["p(1) p(2) q\nf(1)=1 g(1)=2 g(2)=2 h(1)=2 h(2)=2"],
                 )
 
+    def test_defined_in_later_steps(self):
+        """Tests whether functions are defined cover values from later steps."""
+        control = Control(self.library, ["0"])
+        control.parse_string("""
+            q(1..2). { c }. { g(X) := 1..3 } :- q(X).
+            1 { f(X) := 1..2 } 1 :- q(X), c.
+            f2(X) := f(X).
+            p(X) :- q(X), not f(X)=_.
+            p2(X) :- q(X), f2(X)=_.
+            #program step(t).
+            f(X) := g(X)+t :- g(X) = t.
+            """)
+        control.ground()
+        control.ground([("step", (Number(self.library.library, 3),))])
+        number = 0
+        for model in control.solve():
+            number += 1
+            predicates = set(map(str, model.predicate_symbols(atoms=True)))
+            functions = {
+                str(symbol).split("=")[0]
+                for symbol in model.function_symbols(atoms=True)
+            }
+            for x in (1, 2):
+                self.assertNotEqual(f"p({x})" in predicates, f"f({x})" in functions)
+        self.assertEqual(number, 52)
+
     def test_search_without_conflicts(self):
         """Requiring a value for many arguments does not lead to conflicts.
 
@@ -237,10 +263,20 @@ class TestControl(unittest.TestCase):
             "f(X) := #some{1..10} :- X=1..100. g(X) := f(X) :- X=1..100.",
             "f(X) := #some{1..10} :- X=1..100. g(X) := f(X). h(X) := g(X)+1.",
             "f(X) := #some{1..10} :- X=1..100. #program base. g(X,Y) := (f(X),f(Y)) :- X=Y.",
+            "f(X) := #some{1..10} :- X=1..100. p(X) :- f(X)=_.",
+            "f(X) := #some{1..10} :- X=1..100. p(X) :- X=1..100, not f(X)=_.",
+            f"{choice} = 1 :- X=1..100. h(X) := (f(X),a). p(X) :- h(X)=_.",
+            "{ b(1..100) }. f(X) := #some{1..10} :- b(X). p(X) :- f(X)=_. "
+            ":- X=1..100, not p(X).",
+            "{ b(1..100) }. { f(X) := 1..10 } :- b(X). h(X) := f(X)+1. "
+            "p(X) :- h(X)=_. :- X=1..100, not p(X).",
+            "f(X) := #some{1..10} :- X=1..100. h(X) := f(X). h(X) := k(X). k(X) := h(X).",
+            "f(X) := #some{1..10} :- X=1..100. h(X) := Y :- f(X)=Y, Y>0.",
+            "f(X) := #some{1..10} :- q(X). h(X) := Y :- q(X), f(X)=Y. q(1..100).",
             "{ q(1..100) }. f(X) := #some{1..10} :- q(X). f(X) := 0 :- X=1..100, not q(X).",
         ):
             with self.subTest(program):
-                control = Control(self.library, ["1", "--stats"])
+                control = Control(self.library, ["1", "--stats"], is_complete=True)
                 control.parse_string(program)
                 control.ground()
                 self.assertEqual(len(list(control.solve())), 1)

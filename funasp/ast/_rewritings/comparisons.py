@@ -31,13 +31,24 @@ class ComparisonTransformer:
         library: Library,
         intensional_functions: AbstractSet[SymbolSignature],
         prefix: str = "F",
+        tested_functions: set[SymbolSignature] | None = None,
+        projected_functions: AbstractSet[SymbolSignature] = frozenset(),
     ) -> None:
         """
         Initialize the transformer with the set of intensional functions.
+
+        The functions in equalities with an anonymous variable, like ``f(X) = _``, are
+        added to ``tested_functions``. For ``projected_functions``, the variable is
+        turned into a projection. Clingo does not do this if the equality is the only
+        literal of a body, as in ``p(X) :- f(X) = _.``
         """
         self.library = library
         self.intensional_functions = intensional_functions
         self.prefix = prefix
+        self.tested_functions = (
+            tested_functions if tested_functions is not None else set()
+        )
+        self.projected_functions = projected_functions
 
     def _build_intensional_function_to_term(
         self,
@@ -103,13 +114,17 @@ class ComparisonTransformer:
             for arity in candidate_arities
         ):
             return None
+        value: ast.terms.TermOrProjection = node.right[0].term
+        if isinstance(value, ast.terms.TermVariable) and value.anonymous:
+            tested = {SymbolSignature(name, arity) for arity in candidate_arities}
+            self.tested_functions.update(tested)
+            if tested <= self.projected_functions:
+                value = ast.terms.Projection(self.library, value.location)
         return ast.literals.LiteralSymbolic(
             self.library,
             node.location,
             node.sign,
-            self._build_intensional_function_to_term(
-                node.left, node.right[0].term, node.location
-            ),
+            self._build_intensional_function_to_term(node.left, value, node.location),
         )
 
     @_dispatch.register
@@ -161,6 +176,10 @@ def prefix_comparisons(
 ) -> ast.statements.Statement:
     """Rewrite intensional functional equalities in a single statement."""
     transformer = ComparisonTransformer(
-        context.lib.library, context.intensional_functions, context.prefix_function
+        context.lib.library,
+        context.intensional_functions,
+        context.prefix_function,
+        context.tested_functions,
+        context.projected_functions,
     )
     return transformer.rewrite(statement)
