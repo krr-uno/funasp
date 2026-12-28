@@ -70,7 +70,7 @@ funasp/
       literals.py     # term-level unnesting logic
       comparisons.py  # intensional f(t)=v → Ff(t,v) (pools handled)
       restore.py      # un-prefix unpooled non-intensional entries after clingo rewrite
-      constraints.py  # uniqueness constraints :- Ff(X,_), 1 < #count{V: Ff(X,V)}.
+      constraints.py  # uniqueness constraints :- Ff(X,W), not #sum{-1,V: Ff(X,V)} >= -1, #inf <= W.
   util/
     ast.py            # AST helpers, FreshVariableGenerator, ParsingException, SyntacticError
     iterables.py      # iteration helpers

@@ -105,9 +105,9 @@ class TestControl(unittest.TestCase):
                 Fg(t,1).
                 #program check(t).
                 #program base.
-                 :- Ff(_); 1 < #count { V: Ff(V) }.
+                 :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
                 #program step(t).
-                 :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }."""),
+                 :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W."""),
         )
 
     def test_long_prefix(self):
@@ -154,6 +154,25 @@ class TestControl(unittest.TestCase):
         control.parse_string("p(f).")
         control.ground()
         self.assertEqual([str(model) for model in control.solve()], ["p(f)"])
+
+    def test_search_without_conflicts(self):
+        """The uniqueness constraints do not lead the solver into conflicts.
+
+        With one conflict for each argument, the search for the first answer set
+        takes quadratic time.
+        """
+        for rule in (
+            "f(X) := #some{1..10} :- X=1..100.",
+            "1 { f(X) := A : A=1..10 } 1 :- X=1..100.",
+            "{ f(X) := A : A=1..10 } :- X=1..100.",
+        ):
+            with self.subTest(rule=rule):
+                control = Control(self.library, ["1", "--stats"])
+                control.parse_string(rule)
+                control.ground()
+                self.assertEqual(len(list(control.solve())), 1)
+                solvers = control.clingo_control.stats["solving"]["solvers"]
+                self.assertEqual(solvers["conflicts"].value, 0)
 
     def test_no_rewritten_program(self):
         """The rewritten program is only available after parsing."""
