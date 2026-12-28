@@ -332,7 +332,8 @@ class _ConditionLifter:
         """
         Return the equations that unnesting adds to the body for other functions.
 
-        These are the functions in the head and in the bounds of aggregates. The
+        These are the functions in the head, in the terms of a directive and in the
+        bounds of aggregates. The
         functions in positive body literals are bound by the literals themselves.
         """
         transformer = UnnestFunctionsInLiteralsTransformer(
@@ -341,12 +342,19 @@ class _ConditionLifter:
             FreshVariableGenerator(collect_variables(statement)),
             unnest_left_guard_equality=True,
         )
-        # Besides the literals, this includes the tuple of a weak constraint.
+        # Besides the literals, this includes the tuple of a weak constraint and the
+        # terms of a directive.
         literals: list[Any] = []
         statement.visit(literals.append)
         for literal in literals:
             if isinstance(literal, ast.statements.OptimizeTuple):
                 transformer.unnest(literal)
+            elif isinstance(literal, ast.statements.Edge):
+                literal.transform(self.library, transformer.unnest, outer=False)
+            elif isinstance(literal, ast.terms.Term):
+                # The atom of a directive is not a function itself.
+                is_atom = literal == getattr(statement, "atom", None)
+                transformer.unnest(literal, outer=is_atom)
             elif isinstance(literal, ast.head.HeadSimpleLiteral):
                 if literal.literal.sign == ast.literals.Sign.NoSign:
                     transformer.unnest(literal)

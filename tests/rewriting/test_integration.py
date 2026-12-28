@@ -382,17 +382,17 @@ class TestRewriteStatements(unittest.TestCase):
             #external k.
             """,
             """
-            #project q(f).
+            #project q(FUN): Ff(FUN).
             #project q(2).
-            #external e(f). [f]
-            #external e(f). [true]
-            #external e(2). [f]
+            #external e(FUN): Ff(FUN); Ff(FUN2). [FUN2]
+            #external e(FUN): Ff(FUN). [true]
+            #external e(2): Ff(FUN). [FUN]
             #external e(2). [true]
-            #heuristic a(f): b(f). [1,true]
-            #heuristic a(f): b(2). [1,true]
-            #heuristic a(3): b(f). [1,true]
+            #heuristic a(FUN): b(FUN2); Ff(FUN); Ff(FUN2). [1,true]
+            #heuristic a(FUN): b(2); Ff(FUN). [1,true]
+            #heuristic a(3): b(FUN); Ff(FUN). [1,true]
             #heuristic a(3): b(2). [1,true]
-            #edge (f,3).
+            #edge (FUN,3): Ff(FUN).
             #edge (2,3).
             #edge (4,5).
             #external k.

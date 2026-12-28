@@ -204,6 +204,27 @@ class TestNegatedConditions(unittest.TestCase):
                     self.models(f"{facts} {program} #show s/1. #show k\\1."), models
                 )
 
+    def test_variables_bound_by_functions_in_directives(self):
+        """Functions in the terms of directives bind the variables of auxiliary rules."""
+        cases = {
+            "#show s(f(X)) : p(X+1) : q(Y).": "#show s(FUN): Ff(X,FUN);",
+            "#show f(X) : p(X+1) : q(Y).": "#show FUN: Ff(X,FUN);",
+            "#external s(f(X)) : p(X+1) : q(Y).": "#external s(FUN): Ff(X,FUN);",
+            "#edge (f(X),5) : p(X+1) : q(Y).": "#edge (FUN,5): Ff(X,FUN);",
+        }
+        for directive, rewritten in cases.items():
+            with self.subTest(directive):
+                self.library = Library()  # Restart the numbering of AUX.
+                program = self.control(f"f(1) := 5. {directive}")
+                self.assertIn(
+                    f"{rewritten} p(1*X+1): q(*); AUX1(X): q(*).",
+                    program.get_rewritten_program() or "",
+                )
+                self.assertIn(
+                    "AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.",
+                    program.get_rewritten_program() or "",
+                )
+
     def test_rewriting(self):
         """The literal is replaced by an auxiliary atom over its variables."""
         self.assertRewritten(
