@@ -47,6 +47,25 @@ class TestRewriteSomeAssignments(unittest.TestCase):
             ],
         )
 
+    def test_nested_pools_and_intervals(self):
+        """Arguments with several values are moved to the body."""
+        cases = {
+            "f((1;3)*2,X) := #some{a} :- p(X).": [
+                "{ Ff(ARG,X,a) } = 1 :- #count { a } >= 1; ARG=(1;3)*2; p(X)."
+            ],
+            "f(1..2,g((1;3));7) := #some{a}.": [
+                "{ Ff(ARG,ARG2,a) } = 1 :- "
+                "#count { a } >= 1; ARG=1..2; ARG2=g((1;3)).",
+                "{ Ff(7,a) } = 1 :- #count { a } >= 1.",
+            ],
+            "f(1..ARG) := #some{a} :- p(ARG).": [
+                "{ Ff(ARG2,a) } = 1 :- #count { a } >= 1; ARG2=1..ARG; p(ARG)."
+            ],
+        }
+        for code, expected in cases.items():
+            with self.subTest(code):
+                self.assertEqual(self.rewrite(code), expected)
+
     def test_non_some_statement_passes_through(self):
         """A statement that is not a ``#some`` assignment is returned unchanged."""
         self.assertEqual(self.rewrite("p(X) :- q(X)."), ["p(X) :- q(X)."])

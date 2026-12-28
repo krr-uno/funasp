@@ -12,6 +12,12 @@ i.e. exactly one value is chosen whenever at least one candidate exists.
 The ``FS`` marker is unambiguous: user-written function names cannot start
 with an uppercase letter, so ``F`` + name never yields ``FS...``.
 
+Each function on the left gets its own choice. A pool ``f(a;b)`` yields one rule
+for each entry. A pool or interval nested in an argument is moved to the body, so
+that ``f(1..2) := #some{ ... }`` becomes::
+
+    { Ff(ARG,v1): c1; ... } = 1 :- #count{ v1: c1; ... } >= 1, ARG = 1..2.
+
 This step runs before the prefix renaming pass, so the marker is always the
 parser's literal ``FS``.
 """
@@ -21,7 +27,9 @@ from typing import Sequence
 from clingo_funasp import ast, symbol
 
 from funasp.ast import PARSER_PREFIX, SOME_MARKER
+from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.util.ast import FreshVariableGenerator, has_several_values, make_equation
 
 #: The prefix the parser generates for ``#some`` assignments.
 SOME_PREFIX = PARSER_PREFIX + SOME_MARKER
@@ -70,6 +78,21 @@ def _rewrite_some_pool_entry(
 
     library = context.lib.library
 
+    # A choice over ``Ff(1..2,v)`` would range over both functions and select a
+    # value for only one of them.
+    variable_generator = FreshVariableGenerator(collect_variables(statement))
+    single_arguments: list[ast.terms.Term | ast.terms.Projection] = []
+    equations: list[ast.body.BodyLiteral] = []
+    for argument in arguments:
+        if not isinstance(argument, ast.terms.Projection) and has_several_values(
+            argument
+        ):
+            variable = variable_generator.fresh_variable(library, head.location, "ARG")
+            equation = make_equation(library, head.location, variable, argument)
+            equations.append(ast.body.BodySimpleLiteral(library, equation))
+            argument = variable
+        single_arguments.append(argument)
+
     choice_elements: list[ast.aggregates.SetAggregateElement] = []
     count_elements: list[ast.body.BodyAggregateElement] = []
     for element in head.elements:
@@ -85,7 +108,7 @@ def _rewrite_some_pool_entry(
             library,
             head.location,
             name,
-            [ast.terms.ArgumentTuple(library, [*arguments, value])],
+            [ast.terms.ArgumentTuple(library, [*single_arguments, value])],
         )
         literal = ast.literals.LiteralSymbolic(
             library, head.location, ast.literals.Sign.NoSign, atom
@@ -125,5 +148,9 @@ def _rewrite_some_pool_entry(
             ast.terms.TermSymbolic(library, head.location, symbol.Number(library, 1)),
         ),
     )
-    new_body: list[ast.body.BodyLiteral] = [count_aggregate, *statement.body]
+    new_body: list[ast.body.BodyLiteral] = [
+        count_aggregate,
+        *equations,
+        *statement.body,
+    ]
     return statement.update(library, head=new_head, body=new_body)

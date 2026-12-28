@@ -47,6 +47,28 @@ class TestEndToEnd(unittest.TestCase):
                 models = self.get_models(program)
                 self.assertCountEqual(models, example.models)
 
+    def test_some_with_pools_and_intervals(self):
+        """Each function on the left of ``#some`` gets its own value."""
+
+        def models(first: str, second: str) -> list[str]:
+            values = [(x, y) for x in (1, 2) for y in (1, 2)]
+            return [f"{first}={x} {second}={y}" for x, y in values]
+
+        cases = {
+            "f(3;4) := #some{1;2}.": models("f(3)", "f(4)"),
+            "f((1;3)*2) := #some{1;2}.": models("f(2)", "f(6)"),
+            "f(1..2) := #some{1..2}.": models("f(1)", "f(2)"),
+            "f((3;4),5) := #some{1;2}.": models("f(3,5)", "f(4,5)"),
+            "g(1) := 3. g(2) := 4. #show f\\1. f(g((1;2))) := #some{1;2}.": models(
+                "f(3)", "f(4)"
+            ),
+            "f(1..2,0..1) := #some{a}.": ["f(1,0)=a f(1,1)=a f(2,0)=a f(2,1)=a"],
+            "f(1..2) := #some{ X : p(X) }. #defined p/1.": [""],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(self.get_models(program), expected)
+
     def test_ground_arguments(self):
         """Intensional functions with ground arguments.
 
