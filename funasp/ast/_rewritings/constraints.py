@@ -133,7 +133,7 @@ class ProgramParts:
         result: list[ast.statements.Statement] = []
         assigned = set().union(*(part.functions for part in self._parts.values()))
         # Functions declared in the context but not assigned belong to ``base``.
-        self._parts[("base", 0)].functions |= context.intensional_functions - assigned
+        self._parts[("base", 0)].functions |= context.constrained_functions - assigned
         current = self._current
         for part in self._parts.values():
             if not part.functions:

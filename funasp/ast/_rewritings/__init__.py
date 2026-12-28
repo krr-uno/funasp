@@ -76,6 +76,7 @@ def rewrite_statements(
             functions = collect_intensional_function_signatures(context, clingo_stmt)
             context.intensional_functions |= functions
             parts.add(functions)
+            context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
         new_statements.append(stmt)

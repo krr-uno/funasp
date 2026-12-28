@@ -22,12 +22,15 @@ class RewriteContext:
         *,
         intensional_functions: set[SymbolSignature] | None = None,
         constants: Iterable[str] = (),
+        known_functions: Iterable[SymbolSignature] = (),
     ):
         """
         Initialize the RewriteContext instance.
 
         ``constants`` are the names of the constants defined outside of the
-        statements to rewrite, e.g., with the option ``-c``.
+        statements to rewrite, e.g., with the option ``-c``. ``known_functions``
+        are the intensional functions assigned outside of these statements, whose
+        uniqueness constraints have been added there.
         """
         self.lib = lib
         self.prefix_function = prefix_function
@@ -36,6 +39,9 @@ class RewriteContext:
         self.intensional_functions: set[SymbolSignature] = (
             set(intensional_functions) if intensional_functions is not None else set()
         )
+        #: Functions that need a uniqueness constraint in the rewritten program.
+        self.constrained_functions = set(self.intensional_functions)
+        self.intensional_functions.update(known_functions)
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
 

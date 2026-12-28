@@ -13,6 +13,7 @@ from funasp.ast import RewriteContext, parse_string, rewrite_statements
 from funasp.control import Control
 from funasp.core import Library
 from funasp.solve import Model
+from funasp.util.ast import RewritingException
 
 from tests.examples import EXAMPLES
 
@@ -119,6 +120,40 @@ class TestControl(unittest.TestCase):
                 self.assertEqual(
                     [str(model) for model in control.solve()], ["p(2)\nf(1)=2 g=2"]
                 )
+
+    def test_functions_of_earlier_calls(self):
+        """Functions assigned in earlier calls are known in later ones."""
+        cases = {
+            "atom": (["f(1) := 2.", "p(f(1))."], ["p(2)\nf(1)=2"]),
+            "body": (["f := 2.", "q :- f > 1. r :- not f = 2."], ["q\nf=2"]),
+            "third call": (["f := 2.", "g := f+1.", "h := f+g."], ["f=2 g=3 h=5"]),
+            "two values": (["f := 1.", "f := 2."], []),
+        }
+        for name, (programs, expected) in cases.items():
+            with self.subTest(name):
+                control = Control(self.library, ["0"])
+                for program in programs:
+                    control.parse_string(program)
+                control.ground()
+                self.assertEqual([str(model) for model in control.solve()], expected)
+
+    def test_constraints_of_earlier_calls(self):
+        """The uniqueness constraint of a function is not repeated in later calls."""
+        control = Control(self.library, ["0"])
+        control.parse_string("f := 1.")
+        control.parse_string("p(f).")
+        self.assertEqual(
+            control.get_rewritten_program(), "#program base.\np(FUN) :- Ff(FUN)."
+        )
+
+    def test_functions_of_failed_calls(self):
+        """A call that fails does not declare its functions."""
+        control = Control(self.library, ["0"])
+        with self.assertRaises(RewritingException):
+            control.parse_string("f := 1. p(f) ; q.")
+        control.parse_string("p(f).")
+        control.ground()
+        self.assertEqual([str(model) for model in control.solve()], ["p(f)"])
 
     def test_no_rewritten_program(self):
         """The rewritten program is only available after parsing."""
