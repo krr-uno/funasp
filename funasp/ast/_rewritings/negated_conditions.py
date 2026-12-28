@@ -47,7 +47,10 @@ variables. To get the result of the abbreviated aggregate:
 Variables that the literal itself does not bind, like ``Y`` in
 ``not f(X) < Y``, are bound by adding the positive literals of the surrounding
 condition and body to the auxiliary rule. This preserves the meaning because
-the replaced literal only matters where these literals hold.
+the replaced literal only matters where these literals hold. Functions in the head
+or in the bounds of an aggregate bind variables, too: ``s(f(X)) :- p(X+1) : q(Y).``
+only matters where ``f(X)`` is defined. For variables that are not bound otherwise,
+such an equation ``f(X) = FUN`` is added.
 """
 
 from dataclasses import dataclass
@@ -252,6 +255,7 @@ class _ConditionLifter:
         """Initialize the list of generated auxiliary rules."""
         self.library = self.context.lib.library
         self.auxiliary: list[ast.statements.Statement] = []
+        self.equations: list[ast.literals.LiteralComparison] = []
 
     def _is_intensional(self, node: AST) -> bool:
         """Return whether the node is a term over an intensional function."""
@@ -340,6 +344,41 @@ class _ConditionLifter:
 
         visit(node, False)
         return bound
+
+    def _function_equations(
+        self, statement: ast.statements.Statement
+    ) -> list[ast.literals.LiteralComparison]:
+        """
+        Return the equations that unnesting adds to the body for other functions.
+
+        These are the functions in the head and in the bounds of aggregates. The
+        functions in positive body literals are bound by the literals themselves.
+        """
+        transformer = UnnestFunctionsInLiteralsTransformer(
+            self.library,
+            self.context.intensional_functions,
+            FreshVariableGenerator(collect_variables(statement)),
+            unnest_left_guard_equality=True,
+        )
+        # Besides the literals, this includes the tuple of a weak constraint.
+        literals: list[Any] = []
+        statement.visit(literals.append)
+        for literal in literals:
+            if isinstance(literal, ast.statements.OptimizeTuple):
+                transformer.unnest(literal)
+            elif isinstance(literal, ast.head.HeadSimpleLiteral):
+                if literal.literal.sign == ast.literals.Sign.NoSign:
+                    transformer.unnest(literal)
+            elif isinstance(
+                literal, ast.head.HeadAggregate | ast.head.HeadSetAggregate
+            ) or (
+                isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
+                and literal.sign == ast.literals.Sign.NoSign
+            ):
+                for guard in (literal.left, literal.right):
+                    if guard is not None:
+                        transformer.unnest(guard, outer=False)
+        return transformer.pop_all_unnested_functions()
 
     def _add_rule(
         self, location: Any, variables: Iterable[str], body: _Body
@@ -430,6 +469,12 @@ class _ConditionLifter:
         ]
         positive = [lit for lit in body if _is_positive(lit)]
         used = _variables([literal, *local])
+        bound = _variables([*local, *positive]).union(*map(_assigned_variables, body))
+        positive.extend(
+            ast.body.BodySimpleLiteral(self.library, equation)
+            for equation in self.equations
+            if _variables([equation]) & (used - bound)
+        )
         relevant = used | _variables(positive)
         assignments = [lit for lit in body if _assigned_variables(lit) & relevant]
         if not assignments:
@@ -616,6 +661,8 @@ class _ConditionLifter:
             ast.statements.StatementRule | ast.statements.StatementWeakConstraint,
         ):
             return statement
+        outer_equations = self.equations
+        self.equations = self._function_equations(statement)
         body = list(statement.body)
         update: dict[str, Any] = {}
         new_body: list[ast.body.BodyLiteral] = []
@@ -636,6 +683,7 @@ class _ConditionLifter:
             head = self._rewrite_node(statement.head, body)
             if head is not statement.head:
                 update["head"] = head
+        self.equations = outer_equations
         return statement.update(self.library, **update) if update else statement
 
 
