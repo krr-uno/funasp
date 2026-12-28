@@ -107,6 +107,103 @@ class TestNegatedConditions(unittest.TestCase):
                     costs = [tuple(m.clingo_model.cost) for m in control.solve()]
                     self.assertEqual(costs[-1], (len(expected),))
 
+    def test_variables_bound_by_functions(self):
+        """
+        Functions in heads and bounds bind the variables of auxiliary rules.
+
+        For instance, ``X`` in ``s(f(X)) :- p(X+1) : q(Y).`` is bound by ``f(X)``.
+        Each case has a program, its rewriting and its answer sets. In rewritten
+        programs, ``*`` stands for an anonymous variable.
+        """
+        facts = "q(1). p(2). f(1) := 5. g(5) := 1. h(1,1) := 4."
+        rewritten_facts = """
+            q(1).
+            p(2).
+            Ff(1,5).
+            Fg(5,1).
+            Fh(1,1,4).
+            """
+        cases = {
+            "function in the head": (
+                "s(f(X)) :- p(X+1) : q(Y).",
+                """
+                s(FUN) :- Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
+                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                """,
+                ["s(5)"],
+            ),
+            "nested functions in the head": (
+                "s(g(f(X))) :- p(X+1) : q(Y).",
+                """
+                s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
+                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                """,
+                ["s(1)"],
+            ),
+            "function in the head and negated condition": (
+                "s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+Y) }.",
+                """
+                s(FUN) :- Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X,Y) }.
+                AUX1(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
+                """,
+                ["s(5)"],
+            ),
+            "argument and value of an assignment": (
+                "k(f(X)) := g(f(X)) :- p(X+1) : q(Y).",
+                """
+                Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
+                AUX1(X) :- q(*); Ff(X,*); Ff(X,*); __A_0=1*X+1.
+                """,
+                ["k(5)=1"],
+            ),
+            "bound of a body aggregate": (
+                "s(X) :- f(X) > #count{ Y : q(Y), not p(X+Y) }.",
+                """
+                s(X) :- Ff(X,FUN); FUN > #count { Y: q(Y), not AUX1(X,Y) }.
+                AUX1(X,Y) :- p(1*__A_0+0); q(Y); Ff(X,*); __A_0=X+Y.
+                """,
+                ["s(1)"],
+            ),
+            "bound of a choice": (
+                "{ s(X) : not p(X+3) } g(X).",
+                """
+                #count { 0,s(X): s(X): not AUX1(X) } <= FUN :- Fg(X,FUN).
+                AUX1(X) :- p(1*X+3); Fg(X,*).
+                """,
+                ["", "s(5)"],
+            ),
+            "weak constraint": (
+                "{ s(2) }. :~ p(X+1) : q(Y); s(2). [f(X)] :~ not s(2). [6]",
+                """
+                #count { 0,s(2): s(2) }.
+                :~ s(2); Ff(X,FUN); p(1*X+1): q(*); AUX1(X): q(*). [FUN]
+                AUX1(X) :- q(*); s(2); Ff(X,*); __A_0=1*X+1.
+                :~ #false: s(2). [6]
+                """,
+                ["", "s(2)"],
+            ),
+            "variable assigned by an aggregate": (
+                "s(h(X,N)) :- N = #count{ Y : q(Y) }, 0 = #count{ Y : q(Y), not p(X+N) }.",
+                """
+                s(FUN) :- N = #count { Y: q(Y) }; Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX2(N,X) }.
+                AUX1(N,X) :- Fh(X,N,*); N = #count { Y: q(Y) }.
+                AUX2(N,X) :- p(1*__A_0+0); q(*); AUX1(N,X); __A_0=X+N.
+                """,
+                ["s(4)"],
+            ),
+        }
+        for name, (program, rewritten, models) in cases.items():
+            with self.subTest(name):
+                self.library = Library()  # Restart the numbering of AUX.
+                self.assertRewritten(
+                    f"{facts} {program}",
+                    textwrap.dedent(rewritten_facts).rstrip()
+                    + textwrap.dedent(rewritten),
+                )
+                self.assertCountEqual(
+                    self.models(f"{facts} {program} #show s/1. #show k\\1."), models
+                )
+
     def test_rewriting(self):
         """The literal is replaced by an auxiliary atom over its variables."""
         self.assertRewritten(
