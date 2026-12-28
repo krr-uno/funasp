@@ -13,8 +13,8 @@ atom for its arguments from its body::
     f(X) := #some{ V : p(X,V) } :- q(X).
 
     { Ff(X,V) : p(X,V) } = 1 :- #count{ V : p(X,V) } >= 1, q(X).
-    DF_f(X) :- #count{ V : p(X,V) } >= 1, q(X).
-    :- DF_f(X), 1 < #count{ V : Ff(X,V) }.
+    MDF_f(X) :- #count{ V : p(X,V) } >= 1, q(X).
+    :- MDF_f(X), 1 < #count{ V : Ff(X,V) }.
 
 If the body is a fact, so is the auxiliary atom, and there is nothing to guess.
 
@@ -23,12 +23,12 @@ from which both rules are derived::
 
     AUXi(X) :- q(X,Y), r(Y).
     { Ff(X,V) : p(X,V) } = 1 :- AUXi(X).
-    DF_f(X) :- AUXi(X).
+    MDF_f(X) :- AUXi(X).
 
 This is not possible if the body does not bind its variables, like ``X`` in
 ``f(X) := g(X) :- X > 1, r(1).``
 
-``DF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is enough, since the constraint counts the actual values. It must hold
+``MDF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is enough, since the constraint counts the actual values. It must hold
 whenever the rule does assign ``f(X)``, however. Hence, no literal is added that the
 rule does not imply:
 
@@ -36,7 +36,7 @@ rule does not imply:
   the element is added. Its local variables are renamed if they also occur in the body,
   where they may be local to an aggregate.
 - If a function in the assigned value has to bind variables of the arguments or the
-  body, as in ``f(X) := g(X).``, ``DF_g(X)`` is added. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
+  body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
   to guess whether it holds.
 """
 
@@ -65,10 +65,10 @@ from funasp.util.ast import (
 )
 
 
-class DefinednessPredicates(Protocol):
+class MaybeDefinedPredicates(Protocol):
     """The auxiliary predicates of the functions assigned in the program parts."""
 
-    def definedness_name(self, function: SymbolSignature) -> str:
+    def maybe_defined_name(self, function: SymbolSignature) -> str:
         """Return the auxiliary predicate for a function assigned in the current part."""
 
     def derive_from(
@@ -114,7 +114,7 @@ def _intensional_functions(
 
 def _definedness_literals(
     context: RewriteContext,
-    parts: DefinednessPredicates,
+    parts: MaybeDefinedPredicates,
     function: SymbolSignature,
     value: Any,
     terms: Sequence[ast.terms.TermFunction],
@@ -278,7 +278,7 @@ def _share_body(
 
 def derive_assigned_terms(
     context: RewriteContext,
-    parts: DefinednessPredicates,
+    parts: MaybeDefinedPredicates,
     statement: ast.statements.Statement,
 ) -> list[ast.statements.Statement]:
     """
@@ -318,7 +318,7 @@ def derive_assigned_terms(
                 _definedness_literals(context, parts, signature, value, terms)
             )
         atom = _auxiliary_atom(
-            context, location, parts.definedness_name(signature), arguments
+            context, location, parts.maybe_defined_name(signature), arguments
         )
         generator = FreshVariableGenerator(set(all_variables))
         names = {

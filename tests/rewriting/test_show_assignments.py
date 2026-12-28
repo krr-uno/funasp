@@ -29,10 +29,10 @@ class TestShowAssignments(unittest.TestCase):
             textwrap.dedent("""\
                 #program base.
                 Gf(X,X) :- p(X).
-                DG_f(X) :- p(X).
+                MDG_f(X) :- p(X).
                 #show Gf/2. [false]
-                #show DG_f/1. [false]
-                 :- DG_f(X0); 1 < #count { V: Gf(X0,V) }.
+                #show MDG_f/1. [false]
+                 :- MDG_f(X0); 1 < #count { V: Gf(X0,V) }.
                 #show __csp(f(X0),V): Gf(X0,V)."""),
         )
 

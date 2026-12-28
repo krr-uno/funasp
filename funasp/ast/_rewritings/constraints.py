@@ -3,7 +3,7 @@ Generation of uniqueness constraints.
 
 For every intensional function ``f/n`` collected during rewriting, a constraint
 
-    :- DF_f(X0,...,Xn-1), 1 < #count{ V : Ff(X0,...,Xn-1,V) }.
+    :- MDF_f(X0,...,Xn-1), 1 < #count{ V : Ff(X0,...,Xn-1,V) }.
 
 is appended, enforcing that ``f`` takes at most one value per argument tuple. The
 auxiliary atoms cover the function terms that the program part may assign (see
@@ -146,21 +146,21 @@ class ProgramParts:
             if self._current not in parts:
                 parts.append(self._current)
 
-    def definedness_name(self, function: SymbolSignature) -> str:
+    def maybe_defined_name(self, function: SymbolSignature) -> str:
         """
         Return the auxiliary predicate for a function assigned in the current part.
 
         Each part has its own predicate, so that grounding one part does not redefine
         the auxiliary atoms of another.
         """
-        return self._definedness_name(self._current, function)
+        return self._maybe_defined_name(self._current, function)
 
-    def _definedness_name(self, part: _Part, function: SymbolSignature) -> str:
+    def _maybe_defined_name(self, part: _Part, function: SymbolSignature) -> str:
         """Return the auxiliary predicate for a function assigned in the given part."""
         name = part.functions.get(function)
         if name is None:
             arity = function.arity + len(part.parameters)
-            name = self._context.lib.fresh_definedness_name(
+            name = self._context.lib.fresh_maybe_defined_name(
                 function.name,
                 arity,
                 self._context.prefix_function,
@@ -196,7 +196,7 @@ class ProgramParts:
                 or other == function
             ):
                 return None
-            names.append(self._definedness_name(parts[0], other))
+            names.append(self._maybe_defined_name(parts[0], other))
         part = self._current
         dependent = Dependent(function, part.name, tuple(part.parameters))
         for other in others:

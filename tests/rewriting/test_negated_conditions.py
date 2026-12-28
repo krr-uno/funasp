@@ -120,11 +120,11 @@ class TestNegatedConditions(unittest.TestCase):
             q(1).
             p(2).
             Ff(1,5).
-            DF_f(1).
+            MDF_f(1).
             Fg(5,1).
-            DF_g(5).
+            MDF_g(5).
             Fh(1,1,4).
-            DF_h(1,1).
+            MDF_h(1,1).
             """
         cases = {
             "function in the head": (
@@ -155,7 +155,7 @@ class TestNegatedConditions(unittest.TestCase):
                 "k(f(X)) := g(f(X)) :- p(X+1) : q(Y).",
                 """
                 Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
-                DF_k(FUN) :- DF_g(FUN2); Ff(X,FUN); Ff(X,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
+                MDF_k(FUN) :- MDF_g(FUN2); Ff(X,FUN); Ff(X,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
                 AUX1(X) :- q(*); Ff(X,*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["k(5)=1"],
@@ -235,9 +235,9 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 2. n := #count{ X : q(X,Y), not p(f(X),_), not r(X) }.",
             """
             Ff(1,2).
-            DF_f(1).
+            MDF_f(1).
             Fn(W) :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
-            DF_n :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
+            MDF_n :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
             AUX1(X) :- p(FUN,*); Ff(X,FUN).
             """,
         )
@@ -377,7 +377,7 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 2. s(Y) :- r(Y), not t(Y), 1 <= #count{ X : q(X), not f(X) < Y }.",
             """
             Ff(1,2).
-            DF_f(1).
+            MDF_f(1).
             s(Y) :- r(Y); #false: t(Y); 1 <= #count { X: q(X), not AUX1(X,Y) }.
             AUX1(X,Y) :- q(X); r(Y); Ff(X,FUN); FUN<Y.
             """,
@@ -396,7 +396,7 @@ class TestNegatedConditions(unittest.TestCase):
             "f(1) := 1." + rule,
             """
             Ff(1,1).
-            DF_f(1).
+            MDF_f(1).
             s(K,M) :- K = #count { X: r(X) }; r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
             AUX1(K) :- r(Y); K = #count { X: r(X) }; Y>1.
             AUX2(K,X) :- q(X); AUX1(K); Ff(X,FUN); FUN<K.

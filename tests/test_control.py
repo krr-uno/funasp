@@ -101,15 +101,15 @@ class TestControl(unittest.TestCase):
             textwrap.dedent("""\
                 #program base.
                 Ff(1).
-                DF_f.
+                MDF_f.
                 #program step(t).
                 Fg(t,1).
-                DF_g_step(t,t).
+                MDF_g_step(t,t).
                 #program check(t).
                 #program base.
-                 :- DF_f; 1 < #count { V: Ff(V) }.
+                 :- MDF_f; 1 < #count { V: Ff(V) }.
                 #program step(t).
-                 :- DF_g_step(X0,t); 1 < #count { V: Fg(X0,V) }."""),
+                 :- MDF_g_step(X0,t); 1 < #count { V: Fg(X0,V) }."""),
         )
 
     def test_long_prefix(self):
@@ -201,15 +201,15 @@ class TestControl(unittest.TestCase):
             "f := 1. f(1) := 1. f_step(1,2) := 3. #program step(t). f(t) := 1."
         )
         rewritten = control.get_rewritten_program().splitlines()
-        for atom in ("DF_f.", "DF_f(1).", "DF_f_step(1,2).", "DF_f_step_2(t,t)."):
+        for atom in ("MDF_f.", "MDF_f(1).", "MDF_f_step(1,2).", "MDF_f_step_2(t,t)."):
             with self.subTest(atom):
                 self.assertIn(atom, rewritten)
         control.parse_string("f(2) := 2.")
-        self.assertIn("DF_f_2(2).", control.get_rewritten_program().splitlines())
+        self.assertIn("MDF_f_2(2).", control.get_rewritten_program().splitlines())
 
     def test_auxiliary_atoms_are_hidden(self):
         """Models do not contain auxiliary atoms, whatever the prefix is."""
-        for prefix in ("F", "D", "DD", "A", "DF"):
+        for prefix in ("F", "M", "MD", "MDM", "A", "MDF"):
             with self.subTest(prefix):
                 control = Control(Library(), prefix=prefix)
                 control.parse_string(
