@@ -51,6 +51,8 @@ class RewriteContext:
         #: Functions that need a uniqueness constraint in the rewritten program.
         self.constrained_functions = set(self.intensional_functions)
         self.intensional_functions.update(known_functions)
+        #: Predicates added by the rewriting, in the order of their creation.
+        self.auxiliary_predicates: list[SymbolSignature] = []
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
         self.theory = theory

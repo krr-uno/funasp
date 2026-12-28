@@ -93,7 +93,7 @@ Shared state lives in `RewriteContext` (`_rewritings/context.py`): the `funasp.c
 
 ### Printing assignments
 
-The application prints models with clingo's own text output. `show_assignments.py` (enabled with `RewriteContext(show_assignments=True)`, which `FaspApp` sets except in Rewrite mode) hides the atoms of every function with `#show Ff/n+1. [false]` and shows `#show __csp(f(X…),V) : Ff(X…,V).` in the program parts that assign it; `#show f\n.` selects functions. `FaspApp` sets clingo's option `--out-assign` to `__csp/2`, as clingcon does, so these terms are printed as `f(t)=v` below `Assignment:`.
+The application prints models with clingo's own text output. `show_assignments.py` (enabled with `RewriteContext(show_assignments=True)`, which `FaspApp` sets except in Rewrite mode) hides the atoms of every function (and of the auxiliary predicates `AUXi`) with `#show Ff/n+1. [false]` and shows `#show __csp(f(X…),V) : Ff(X…,V).` in the program parts that assign it; `#show f\n.` selects functions. `FaspApp` sets clingo's option `--out-assign` to `__csp/2`, as clingcon does, so these terms are printed as `f(t)=v` below `Assignment:`.
 
 ### Constraints with clingcon
 

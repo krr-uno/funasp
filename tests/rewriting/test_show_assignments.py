@@ -58,6 +58,35 @@ class TestShowAssignments(unittest.TestCase):
                 ]
                 self.assertCountEqual(model, expected)
 
+    def test_auxiliary_atoms(self):
+        """The atoms of auxiliary predicates are not shown."""
+        cases = {
+            "function": (
+                "p(1..2). q(1). f(1) := 1. b :- #count{ X: p(X), not q(f(X)) } = 1.",
+                ["__csp(f(1),1)", "b", "p(1)", "p(2)", "q(1)"],
+            ),
+            "arithmetic": (
+                "p(1;a). q(2). b :- #count{ X: p(X), not q(X+1) } = 1.",
+                ["b", "p(1)", "p(a)", "q(2)"],
+            ),
+            "program part": (
+                "p(1). f(1) := 2. #program step(t). "
+                "b(t) :- #count{ X: p(X), not p(f(X)) } = t.",
+                ["__csp(f(1),2)", "b(1)", "p(1)"],
+            ),
+        }
+        step = ("step", (Number(self.library.library, 1),))
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                control = self.control(program)
+                self.assertIn("AUX", control.get_rewritten_program())
+                control.ground([("base", ()), step])
+                (model,) = [
+                    [str(symbol) for symbol in model.clingo_model.symbols(shown=True)]
+                    for model in control.solve()
+                ]
+                self.assertCountEqual(model, expected)
+
     def test_program_parts(self):
         """Assignments are shown whichever program part makes them."""
         control = self.control("f(0) := 0. #program step(t). f(t) := t.")
