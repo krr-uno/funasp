@@ -179,7 +179,9 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
     return result
 
 
-def _is_positive(literal: ast.body.BodyLiteral) -> bool:
+def is_positive(
+    literal: ast.body.BodyLiteral,
+) -> TypeIs[ast.body.BodySimpleLiteral]:
     """Return whether a body literal is a simple literal without negation."""
     return (
         isinstance(literal, ast.body.BodySimpleLiteral)
@@ -187,7 +189,7 @@ def _is_positive(literal: ast.body.BodyLiteral) -> bool:
     )
 
 
-def _assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
+def assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
     """Return the variables that a body aggregate assigns, like ``N`` in ``N = #count{...}``."""
     if (
         not isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
@@ -203,7 +205,7 @@ def _assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
     }
 
 
-def _global_variables(statement: ast.statements.Statement) -> set[str]:
+def global_variables(statement: ast.statements.Statement) -> set[str]:
     """Return the variables that are not local to an aggregate or conditional literal."""
     nodes: list[Any] = []
     literals: list[Any] = []
@@ -235,7 +237,7 @@ def _global_variables(statement: ast.statements.Statement) -> set[str]:
 
 
 @dataclass
-class _ConditionLifter:
+class ConditionLifter:
     """Lift the negated condition literals of one statement."""
 
     context: RewriteContext
@@ -304,7 +306,7 @@ class _ConditionLifter:
             )
         )
 
-    def _bound_variables(self, node: AST) -> set[str]:
+    def bound_variables(self, node: AST) -> set[str]:
         """
         Return variables that are surely bound by a positive occurrence of the literal.
 
@@ -475,21 +477,21 @@ class _ConditionLifter:
         result: list[ast.body.BodyLiteral] = [
             ast.body.BodySimpleLiteral(self.library, lit) for lit in local
         ]
-        positive = [lit for lit in body if _is_positive(lit)]
+        positive = [lit for lit in body if is_positive(lit)]
         used = _variables([literal, *local])
-        bound = _variables([*local, *positive]).union(*map(_assigned_variables, body))
+        bound = _variables([*local, *positive]).union(*map(assigned_variables, body))
         positive.extend(
             ast.body.BodySimpleLiteral(self.library, equation)
             for equation in self.equations
             if _variables([equation]) & (used - bound)
         )
         relevant = used | _variables(positive)
-        assignments = [lit for lit in body if _assigned_variables(lit) & relevant]
+        assignments = [lit for lit in body if assigned_variables(lit) & relevant]
         if not assignments:
             return result + positive
         # Local variables of these aggregates may have the same name as local
         # variables of the condition. A separate rule keeps them apart.
-        provided = _variables(positive).union(*map(_assigned_variables, assignments))
+        provided = _variables(positive).union(*map(assigned_variables, assignments))
         atom = self._add_rule(
             literal.location, used & provided, [*positive, *assignments]
         )
@@ -504,7 +506,7 @@ class _ConditionLifter:
         rule_body: list[ast.body.BodyLiteral] = [
             ast.body.BodySimpleLiteral(self.library, positive)
         ]
-        if not variables <= self._bound_variables(positive):
+        if not variables <= self.bound_variables(positive):
             rule_body.extend(self._binding_literals(literal, condition, body))
         atom = self._add_rule(literal.location, variables, rule_body)
         return atom.update(self.library, sign=literal.sign)
@@ -677,7 +679,7 @@ class _ConditionLifter:
             others = [*body[:i], *body[i + 1 :]]
             if self._is_negated_aggregate(literal):
                 new_body.append(
-                    self._lift_aggregate(literal, others, _global_variables(statement))
+                    self._lift_aggregate(literal, others, global_variables(statement))
                 )
                 continue
             new_body.append(self._rewrite_node(literal, others))
@@ -701,6 +703,6 @@ def lift_negated_conditions(
 
     Returns the rewritten statement followed by the auxiliary rules.
     """
-    lifter = _ConditionLifter(context)
+    lifter = ConditionLifter(context)
     rewritten = lifter.rewrite_statement(statement)
     return [rewritten, *lifter.auxiliary]

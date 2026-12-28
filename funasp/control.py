@@ -15,7 +15,7 @@ from funasp.ast import (
     parse_string,
     rewrite_statements,
 )
-from funasp.ast._rewritings.types import SymbolSignature
+from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.core import Library
 from funasp.solve import Model
 from funasp.theory import clingcon_definition, create_clingcon, uses_clingcon
@@ -53,6 +53,7 @@ class Control:
         self._show_assignments = show_assignments
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
+        self._dependents: dict[SymbolSignature, set[Dependent]] = {}
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
         self._clingcon = clingcon
         self._theories: list[ast.statements.StatementTheory] = []
@@ -87,6 +88,7 @@ class Control:
             self.prefix,
             constants=self.clingo_control.const_map,
             known_functions=self._functions,
+            dependents=self._dependents,
             show_assignments=self._show_assignments,
             theories=self._theories,
             theory=self._theory,
@@ -101,6 +103,7 @@ class Control:
             str(s) for wrapper in rewritten for s in wrapper.rewritten
         )
         self._functions = rewrite_ctx.intensional_functions
+        self._dependents = rewrite_ctx.dependents
         self._theories.extend(definitions)
 
     def parse_files(self, files: Sequence[str]) -> None:

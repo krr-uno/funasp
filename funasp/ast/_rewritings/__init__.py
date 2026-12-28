@@ -10,7 +10,7 @@ ASP program, mirroring the old FASP-node pipeline:
    assignments, rewrite negated body literals, and collect intensional function
    signatures and the names of constants.
 2. Per statement: expand pools that contain intensional functions, lift negated condition literals over intensional functions into
-   auxiliary rules, unnest intensional functions, rename parser prefixes to the
+   auxiliary rules, add rules deriving the function terms that may be assigned, unnest intensional functions, rename parser prefixes to the
    configured prefix, rewrite functional equalities into prefixed literals,
    let the theory solver rewrite its theory atoms,
    run clingo's statement rewriting, and restore the prefixed literals whose
@@ -28,6 +28,7 @@ from clingo_funasp import ast
 from funasp.ast import Statement
 
 from .aggregates import rewrite_assignment_aggregates
+from .assigned_terms import derive_assigned_terms
 from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
 from .constraints import ProgramParts
@@ -70,7 +71,7 @@ def rewrite_statements(
     uniqueness constraints are appended as additional wrapped statements.
     """
     new_statements: list[Statement] = []
-    parts = ProgramParts()
+    parts = ProgramParts(context)
     for stmt in statements:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             parts.enter(stmt.original)
@@ -80,7 +81,7 @@ def rewrite_statements(
         for clingo_stmt in stmt.rewritten:
             functions = collect_intensional_function_signatures(context, clingo_stmt)
             context.intensional_functions |= functions
-            parts.add(functions)
+            parts.assign(functions)
             context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
@@ -88,11 +89,14 @@ def rewrite_statements(
             context.add_theory(stmt.original)
         new_statements.append(stmt)
     context.set_program_parameters(())
+    parts.restart()
     for stmt in new_statements:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
+            parts.enter(stmt.original)
         stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
+        stmt.rewrite(partial(derive_assigned_terms, context, parts))
         stmt.rewrite(partial(unnest_statement, context))
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))
@@ -105,6 +109,6 @@ def rewrite_statements(
         if context.show_assignments
         else ()
     )
-    for constraint in parts.constraints(context, shown):
+    for constraint in parts.constraints(shown):
         new_statements.append(Statement(context.lib.library, constraint))
     return new_statements

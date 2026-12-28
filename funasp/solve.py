@@ -66,7 +66,7 @@ class Model:
             if symbol.type != SymbolType.Function
             or not (
                 symbol.name.startswith(self.prefix)
-                or is_auxiliary_name(symbol.name)
+                or is_auxiliary_name(symbol.name, self.prefix)
                 or is_assignment(symbol)
                 or is_cost(symbol)
             )
@@ -93,7 +93,7 @@ class Model:
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
             and (symbol.name.startswith(self.prefix) or is_assignment(symbol))
-            and not is_auxiliary_name(symbol.name)
+            and not is_auxiliary_name(symbol.name, self.prefix)
         ]
 
     def to_str(self, *, ordered: bool = False) -> str:

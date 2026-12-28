@@ -22,6 +22,21 @@ class SymbolSignature(NamedTuple):
         return f"{self.name}/{self.arity}"
 
 
+class Dependent(NamedTuple):
+    """
+    A function whose auxiliary atoms are derived from those of another function.
+
+    Attributes:
+        function (SymbolSignature): The dependent function.
+        part (str): The name of the program part that assigns the dependent function.
+        parameters (tuple[str, ...]): The parameters of this part.
+    """
+
+    function: SymbolSignature
+    part: str
+    parameters: tuple[str, ...]
+
+
 #: The statements with a body, in which functions are evaluated as in a rule.
 StatementWithBody = (
     ast.statements.StatementRule

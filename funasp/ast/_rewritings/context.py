@@ -1,10 +1,10 @@
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from clingo_funasp import ast
 from clingo_funasp.ast import RewriteContext as ClingoRewriteContext
 from clingo_funasp.theory import Theory
 
-from funasp.ast._rewritings.types import SymbolSignature
+from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.core import Library
 
 
@@ -25,6 +25,7 @@ class RewriteContext:
         intensional_functions: set[SymbolSignature] | None = None,
         constants: Iterable[str] = (),
         known_functions: Iterable[SymbolSignature] = (),
+        dependents: Mapping[SymbolSignature, Iterable[Dependent]] | None = None,
         show_assignments: bool = False,
         theories: Iterable[ast.statements.StatementTheory] = (),
         theory: Theory | None = None,
@@ -35,10 +36,11 @@ class RewriteContext:
         ``constants`` are the names of the constants defined outside of the
         statements to rewrite, e.g., with the option ``-c``. ``known_functions``
         are the intensional functions assigned outside of these statements, whose
-        uniqueness constraints have been added there. ``show_assignments`` shows
-        functions as assignments instead of prefixed atoms. ``theories`` are the
-        theory definitions given outside of the statements, and ``theory`` is the
-        solver that rewrites the theory atoms, if any.
+        uniqueness constraints have been added there, and ``dependents`` are the
+        functions with auxiliary atoms derived from those of the known functions.
+        ``show_assignments`` shows functions as assignments instead of prefixed atoms.
+        ``theories`` are the theory definitions given outside of the statements, and
+        ``theory`` is the solver that rewrites the theory atoms, if any.
         """
         self.lib = lib
         self.show_assignments = show_assignments
@@ -51,6 +53,12 @@ class RewriteContext:
         #: Functions that need a uniqueness constraint in the rewritten program.
         self.constrained_functions = set(self.intensional_functions)
         self.intensional_functions.update(known_functions)
+        #: Functions that may be assigned outside of the statements to rewrite.
+        self.declared_functions = frozenset(self.intensional_functions)
+        #: For each function, those with auxiliary atoms derived from its atoms.
+        self.dependents: dict[SymbolSignature, set[Dependent]] = {
+            function: set(others) for function, others in (dependents or {}).items()
+        }
         #: Predicates added by the rewriting, in the order of their creation.
         self.auxiliary_predicates: list[SymbolSignature] = []
         self.constants: set[str] = set(constants)

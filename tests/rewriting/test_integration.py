@@ -63,7 +63,10 @@ class TestRewriteStatements(unittest.TestCase):
         transformed_str = "\n".join(
             str(statement).strip()
             for statement in transformed
-            if not isinstance(statement, ast.statements.StatementProgram | ast.statements.StatementComment)
+            if not isinstance(
+                statement,
+                ast.statements.StatementProgram | ast.statements.StatementComment,
+            )
         )
         self.assertEqual(transformed_str, expected_program)
 
@@ -72,40 +75,54 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "f(a;X,b) := #sum{ Y : d(X,Y) } :- e(X).",
             """
-            Ff(a,W) :- e(X); W = #sum { Y: d(X,Y) }.
-            Ff(X,b,W) :- e(X); W = #sum { Y: d(X,Y) }.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
-            :- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }.
+            AUX1(W) :- e(X); W = #sum { Y: d(X,Y) }.
+            Ff(a,W) :- AUX1(W).
+            MDF_f(a) :- AUX1(W).
+            AUX2(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
+            Ff(X,b,W) :- AUX2(W,X).
+            MDF_f(X,b) :- AUX2(W,X).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_f(X0,X1); 1 < #count { V: Ff(X0,X1,V) }.
             """,
         )
 
     def test_aggregate_assignment_nested_pool(self):
         """Pools nested in the arguments of an aggregate assignment are expanded."""
-        unary = ":- Ff(X0,_); 1 < #count { V: Ff(X0,V) }."
-        binary = ":- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }."
         cases = {
-            "f((1;3)*2) := #sum{ Y : d(Y) }.": f"""
-                Ff(2,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(6,W) :- W = #sum {{ Y: d(Y) }}.
-                {unary}
+            "f((1;3)*2) := #sum{ Y : d(Y) }.": """
+                Ff(2,W) :- W = #sum { Y: d(Y) }.
+                Ff(6,W) :- W = #sum { Y: d(Y) }.
+                MDF_f(2) :- W = #sum { Y: d(Y) }.
+                MDF_f(6) :- W = #sum { Y: d(Y) }.
+                :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
-            "f((1;3)*2;7) := #sum{ Y : d(Y) }.": f"""
-                Ff(2,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(6,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(7,W) :- W = #sum {{ Y: d(Y) }}.
-                {unary}
+            "f((1;3)*2;7) := #sum{ Y : d(Y) }.": """
+                Ff(2,W) :- W = #sum { Y: d(Y) }.
+                Ff(6,W) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(2) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(6) :- W = #sum { Y: d(Y) }.
+                Ff(7,W) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(7) :- W = #sum { Y: d(Y) }.
+                :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
-            "f(g((1;3)),(4;5)) := #sum{ Y : d(Y) }.": f"""
-                Ff(g(1),4,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(g(3),4,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(g(1),5,W) :- W = #sum {{ Y: d(Y) }}.
-                Ff(g(3),5,W) :- W = #sum {{ Y: d(Y) }}.
-                {binary}
+            "f(g((1;3)),(4;5)) := #sum{ Y : d(Y) }.": """
+                Ff(g(1),4,W) :- W = #sum { Y: d(Y) }.
+                Ff(g(3),4,W) :- W = #sum { Y: d(Y) }.
+                Ff(g(1),5,W) :- W = #sum { Y: d(Y) }.
+                Ff(g(3),5,W) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(1),4) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(3),4) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(1),5) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(3),5) :- W = #sum { Y: d(Y) }.
+                :- MDF_f(X0,X1); 1 < #count { V: Ff(X0,X1,V) }.
                 """,
-            "f((1;3)*X) := #sum{ Y : d(X,Y) } :- e(X).": f"""
-                Ff(1*X+0,W) :- e(X); W = #sum {{ Y: d(X,Y) }}.
-                Ff(3*X+0,W) :- e(X); W = #sum {{ Y: d(X,Y) }}.
-                {unary}
+            "f((1;3)*X) := #sum{ Y : d(X,Y) } :- e(X).": """
+                AUX1(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
+                Ff(1*X+0,W) :- AUX1(W,X).
+                Ff(3*X+0,W) :- AUX1(W,X).
+                MDF_f_3(1*X+0) :- AUX1(W,X).
+                MDF_f_3(3*X+0) :- AUX1(W,X).
+                :- MDF_f_3(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
         }
         for program, expected in cases.items():
@@ -118,7 +135,8 @@ class TestRewriteStatements(unittest.TestCase):
             "f(1) := Y :- g(Y).",
             """
             Ff(1,Y) :- g(Y).
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            MDF_f(1) :- g(Y).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -160,8 +178,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fc(1).
+            MDF_c.
             p(FUN) :- Fc(FUN).
-            :- Fc(_); 1 < #count { V: Fc(V) }.
+            :- MDF_c; 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -174,10 +193,11 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1,2).
+            MDF_f(1).
             p(FUN) :- Ff(a,FUN).
             p(FUN) :- f(b,c)=FUN.
             p(FUN) :- f(d,e,f)=FUN.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -191,10 +211,12 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fc(1).
+            MDF_c.
             Fa(b) :- p(FUN); Fc(FUN).
+            MDF_a :- p(FUN); Fc(FUN).
             p(FUN) :- Fc(FUN).
-            :- Fa(_); 1 < #count { V: Fa(V) }.
-            :- Fc(_); 1 < #count { V: Fc(V) }.
+            :- MDF_a; 1 < #count { V: Fa(V) }.
+            :- MDF_c; 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -204,7 +226,8 @@ class TestRewriteStatements(unittest.TestCase):
             "{king(spain) := felipe}.",
             """
             #count { 0,Fking(spain,felipe): Fking(spain,felipe) }.
-            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
+            MDF_king(spain).
+            :- MDF_king(X0); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -221,21 +244,25 @@ class TestRewriteStatements(unittest.TestCase):
             "color(X) := #some{r;g;b} :- country(X).",
             """
             #count { 0,Fcolor(X,r): Fcolor(X,r); 0,Fcolor(X,g): Fcolor(X,g); 0,Fcolor(X,b): Fcolor(X,b) } = 1 :- country(X).
-            :- Fcolor(X0,_); 1 < #count { V: Fcolor(X0,V) }.
+            MDF_color(X) :- country(X).
+            :- MDF_color(X0); 1 < #count { V: Fcolor(X0,V) }.
             """,
         )
         self.assertTransformEqual(
             "a := #some{X : p(X)} :- b.",
             """
-            #count { 0,Fa(X): Fa(X): p(X) } = 1 :- #count { X: p(X) } >= 1; b.
-            :- Fa(_); 1 < #count { V: Fa(V) }.
+            AUX1 :- #count { X: p(X) } >= 1; b.
+            #count { 0,Fa(X): Fa(X): p(X) } = 1 :- AUX1.
+            MDF_a :- AUX1.
+            :- MDF_a; 1 < #count { V: Fa(V) }.
             """,
         )
         self.assertTransformEqual(
             "a := #some{X,Y : p(X,Y)}.",
             """
             #count { 0,Fa((X,Y)): Fa((X,Y)): p(X,Y) } = 1 :- #count { X,Y: p(X,Y) } >= 1.
-            :- Fa(_); 1 < #count { V: Fa(V) }.
+            MDF_a_2 :- #count { X,Y: p(X,Y) } >= 1.
+            :- MDF_a_2; 1 < #count { V: Fa(V) }.
             """,
         )
 
@@ -245,8 +272,10 @@ class TestRewriteStatements(unittest.TestCase):
             "f(a;b) := #some{r;g}.",
             """
             #count { 0,Ff(a,r): Ff(a,r); 0,Ff(a,g): Ff(a,g) } = 1.
+            MDF_f(a).
             #count { 0,Ff(b,r): Ff(b,r); 0,Ff(b,g): Ff(b,g) } = 1.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            MDF_f(b).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -255,8 +284,10 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "f(X) := #sum{Y: p(Y,Z)} :- b(X,Z).",
             """
-            Ff(X,W) :- b(X,Z); W = #sum { Y: p(Y,Z) }.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            AUX1(W,X) :- b(X,Z); W = #sum { Y: p(Y,Z) }.
+            Ff(X,W) :- AUX1(W,X).
+            MDF_f(X) :- AUX1(W,X).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -269,8 +300,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(X,Y) :- p(X,Y).
+            MDF_f(X) :- p(X,Y).
             #count { Y: p(X): Ff(X,Y) } :- q(X); r.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -283,9 +315,12 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(X,Y) :- p(X,Y).
-            #count { Y: Fg(X,Y): Ff(X,Y) } :- q(X); r.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
-            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
+            MDF_f(X) :- p(X,Y).
+            AUX1(X) :- q(X); r.
+            #count { Y: Fg(X,Y): Ff(X,Y) } :- AUX1(X).
+            MDF_g(X) :- AUX1(X).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_g(X0); 1 < #count { V: Fg(X0,V) }.
             """,
         )
 
@@ -295,7 +330,8 @@ class TestRewriteStatements(unittest.TestCase):
             "#count { 0,ass(king(f(C)),X): king(g(C)) := h(X): person(e(X)); ass(king(f(C)),X): f(X): person(e(X)) } :- country(C).",
             """
             #count { 0,ass(FUN,X): Fking(g(C),h(X)): person(e(X)), Fking(f(C),FUN); ass(FUN2,X): f(X): person(e(X)), Fking(f(C),FUN2) } :- country(C).
-            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
+            MDF_king(g(C)) :- country(C).
+            :- MDF_king(X0); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -303,7 +339,8 @@ class TestRewriteStatements(unittest.TestCase):
             "{king(C) := X: person(X)}:- country(C).",
             """
             #count { 0,Fking(C,X): Fking(C,X): person(X) } :- country(C).
-            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
+            MDF_king_2(C) :- country(C).
+            :- MDF_king_2(X0); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -314,9 +351,11 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a.
             #count { 0,Ff(FUN,1): Ff(FUN,1): Fa(FUN) }.
-            :- Fa(_); 1 < #count { V: Fa(V) }.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            MDF_f(FUN) :- Fa(FUN).
+            :- MDF_a; 1 < #count { V: Fa(V) }.
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -327,9 +366,11 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a_2.
             #count { 0,Ff(FUN,1): Ff(FUN,1): Fa(FUN) } = FUN2 :- Fa(FUN2).
-            :- Fa(_); 1 < #count { V: Fa(V) }.
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            MDF_f_2(FUN) :- Fa(FUN).
+            :- MDF_a_2; 1 < #count { V: Fa(V) }.
+            :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -339,7 +380,8 @@ class TestRewriteStatements(unittest.TestCase):
             "fibo(X) := Y :- number(X); X>1; fibo(X-1) + fibo(X-2)=Y.",
             """
             Ffibo(X,Y) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
-            :- Ffibo(X0,_); 1 < #count { V: Ffibo(X0,V) }.
+            MDF_fibo(X) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
+            :- MDF_fibo(X0); 1 < #count { V: Ffibo(X0,V) }.
             """,
         )
 
@@ -348,8 +390,10 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "controller(C3) := C1 :- company(C1), company(C3), #sum{controlsStk(C1,C2,C3), C2} > 50.",
             """
-            Fcontroller(C3,C1) :- company(C1); company(C3); #sum { FUN,C2: FcontrolsStk(C1,C2,C3,FUN) } > 50.
-            :- Fcontroller(X0,_); 1 < #count { V: Fcontroller(X0,V) }.
+            AUX1(C1,C3) :- company(C1); company(C3); #sum { FUN,C2: FcontrolsStk(C1,C2,C3,FUN) } > 50.
+            Fcontroller(C3,C1) :- AUX1(C1,C3).
+            MDF_controller(C3) :- AUX1(C1,C3).
+            :- MDF_controller(X0); 1 < #count { V: Fcontroller(X0,V) }.
             :- FcontrolsStk(X0,X1,X2,_); 1 < #count { V: FcontrolsStk(X0,X1,X2,V) }.
             """,
             intensional_functions={"controlsStk/3"},
@@ -427,7 +471,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #show Fcolor/2.
             #count { 0,Fcolor(X,r): Fcolor(X,r); 0,Fcolor(X,g): Fcolor(X,g) } = 1 :- c(X).
-            :- Fcolor(X0,_); 1 < #count { V: Fcolor(X0,V) }.
+            MDF_color(X) :- c(X).
+            :- MDF_color(X0); 1 < #count { V: Fcolor(X0,V) }.
             """,
         )
 
@@ -555,9 +600,13 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ffather(cain,adam).
+            MDF_father(cain).
             Ffather(abel,adam).
+            MDF_father(abel).
             Fmother(cain,eve).
+            MDF_mother(cain).
             Fmother(abel,eve).
+            MDF_mother(abel).
             person(Y) :- Ffather(_,Y).
             person(Y) :- Fmother(_,Y).
             person(X) :- Ffather(X,_).
@@ -566,9 +615,10 @@ class TestRewriteStatements(unittest.TestCase):
             female(Y) :- Fmother(_,Y).
             orphan(X) :- person(X); #false: Ffather(X,*); #false: Fmother(X,*).
             Fn_orphan(W) :- W = #count { X: orphan(X) }.
-            :- Ffather(X0,_); 1 < #count { V: Ffather(X0,V) }.
-            :- Fmother(X0,_); 1 < #count { V: Fmother(X0,V) }.
-            :- Fn_orphan(_); 1 < #count { V: Fn_orphan(V) }.
+            MDF_n_orphan :- W = #count { X: orphan(X) }.
+            :- MDF_father(X0); 1 < #count { V: Ffather(X0,V) }.
+            :- MDF_mother(X0); 1 < #count { V: Fmother(X0,V) }.
+            :- MDF_n_orphan; 1 < #count { V: Fn_orphan(V) }.
             """,
         )
 
@@ -584,13 +634,17 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ga(1) :- b.
-            Gf(X,W) :- q(X); W = #sum { Y: p(Y) }.
+            MDG_a :- b.
+            AUX1(W,X) :- q(X); W = #sum { Y: p(Y) }.
+            Gf(X,W) :- AUX1(W,X).
+            MDG_f(X) :- AUX1(W,X).
             #count { 0,Gc(1): Gc(1) }.
+            MDG_c.
             p(FUN) :- Ga(FUN).
             #show Ga/1.
-            :- Ga(_); 1 < #count { V: Ga(V) }.
-            :- Gc(_); 1 < #count { V: Gc(V) }.
-            :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
+            :- MDG_a; 1 < #count { V: Ga(V) }.
+            :- MDG_c; 1 < #count { V: Gc(V) }.
+            :- MDG_f(X0); 1 < #count { V: Gf(X0,V) }.
             """,
             prefix="G",
         )
@@ -609,14 +663,16 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             #count { 0,Gcolor(X,r): Gcolor(X,r); 0,Gcolor(X,g): Gcolor(X,g); 0,Gcolor(X,b): Gcolor(X,b) } = 1 :- country(X).
+            MDG_color(X) :- country(X).
             :- neighbor(C,D); Gcolor(C,FUN); Gcolor(D,FUN).
             country(a).
             :- q.
             #show color/1.
             #count { X: Gking(C,X): person(X) } :- country(C).
+            MDG_king(C) :- country(C).
             1 <= #count { X: p(X): q(X) } <= 2.
-            :- Gcolor(X0,_); 1 < #count { V: Gcolor(X0,V) }.
-            :- Gking(X0,_); 1 < #count { V: Gking(X0,V) }.
+            :- MDG_color(X0); 1 < #count { V: Gcolor(X0,V) }.
+            :- MDG_king(X0); 1 < #count { V: Gking(X0,V) }.
             """,
             prefix="G",
         )
@@ -641,7 +697,8 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1).
-            :- Ff(_); 1 < #count { V: Ff(V) }.
+            MDF_f.
+            :- MDF_f; 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -657,8 +714,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a.
             :- p(X); q(FUN): r(X), Fa(FUN); Fa(*): r(X).
-            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- MDF_a; 1 < #count { V: Fa(V) }.
             """,
         )
 
@@ -790,9 +848,11 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a.
             #count { X: Fking(FUN2,X): p(X,FUN), Fa(FUN), Fa(FUN2) }.
-            :- Fa(_); 1 < #count { V: Fa(V) }.
-            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
+            MDF_king(FUN) :- Fa(FUN).
+            :- MDF_a; 1 < #count { V: Fa(V) }.
+            :- MDF_king(X0); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -805,9 +865,11 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a.
             #count { 0,Fc(1): Fc(1): p(FUN), Fa(FUN) }.
-            :- Fa(_); 1 < #count { V: Fa(V) }.
-            :- Fc(_); 1 < #count { V: Fc(V) }.
+            MDF_c.
+            :- MDF_a; 1 < #count { V: Fa(V) }.
+            :- MDF_c; 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -820,8 +882,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a.
             :~ p(X,FUN2); Fa(FUN); Fa(FUN2). [f(FUN),X]
-            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- MDF_a; 1 < #count { V: Fa(V) }.
             """,
         )
         self.assertTransformEqual(
@@ -831,8 +894,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Fa(1).
+            MDF_a_2.
             :~ q(FUN2); Fa(FUN); Fa(FUN2). [FUN@1]
-            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- MDF_a_2; 1 < #count { V: Fa(V) }.
             """,
         )
 
@@ -845,8 +909,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1,2).
+            MDF_f(1).
             p(g(FUN)) :- Ff(1,FUN).
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
         self.assertTransformEqual(
@@ -856,8 +921,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1,2).
+            MDF_f_2(1).
             p(g(h(FUN))) :- Ff(1,FUN).
-            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -870,8 +936,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1).
+            MDF_f.
             p(X) :- q(X); Ff(X).
-            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- MDF_f; 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -884,8 +951,9 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1).
+            MDF_f.
             p(X) :- q(X); Ff(FUN); X<FUN.
-            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- MDF_f; 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -906,9 +974,10 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1).
+            MDF_f.
             :- q: not AUX1.
             AUX1 :- p(FUN); Ff(FUN).
-            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- MDF_f; 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -969,7 +1038,8 @@ class TestRewriteStatements(unittest.TestCase):
                 f := a + 1.
                 """,
                 """
-                :- Ff(_); 1 < #count { V: Ff(V) }.
+                MDF_f.
+                :- MDF_f; 1 < #count { V: Ff(V) }.
                 """,
             )
             captured_output = out.getvalue().strip()
@@ -993,13 +1063,16 @@ class TestRewriteStatements(unittest.TestCase):
             :- vertex(X), not visited(X).
             """,
             """
-            #count { 0,Fnext(X,Y): Fnext(X,Y): edge(X,Y) } = 1 :- vertex(X); #count { Y: edge(X,Y) } >= 1.
+            AUX1(X) :- vertex(X); #count { Y: edge(X,Y) } >= 1.
+            #count { 0,Fnext(X,Y): Fnext(X,Y): edge(X,Y) } = 1 :- AUX1(X).
+            MDF_next(X) :- AUX1(X).
             Fstart(W) :- W = #min { X: vertex(X) }.
+            MDF_start :- W = #min { X: vertex(X) }.
             visited(FUN2) :- Fstart(FUN); Fnext(FUN,FUN2).
             visited(FUN) :- visited(X); Fnext(X,FUN).
             :- vertex(X); #false: visited(X).
-            :- Fnext(X0,_); 1 < #count { V: Fnext(X0,V) }.
-            :- Fstart(_); 1 < #count { V: Fstart(V) }.
+            :- MDF_next(X0); 1 < #count { V: Fnext(X0,V) }.
+            :- MDF_start; 1 < #count { V: Fstart(V) }.
             """,
             intensional_functions={"start/0", "next/1"},
         )
