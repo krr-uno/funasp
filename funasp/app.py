@@ -1,7 +1,7 @@
 import sys
-from typing import Callable, Optional, Sequence
+from typing import Optional, Sequence
 
-from clingo_funasp import core, solve
+from clingo_funasp import core
 from clingo_funasp.app import App, AppOptions, Flag, clingo_main
 from clingo_funasp.control import Control as ClingoControl
 from clingo_funasp.control import ControlMode as ClingoControlMode
@@ -12,6 +12,8 @@ from colorama import init as colorama_init
 from funasp.__version__ import __version__
 from funasp.control import Control
 from funasp.core import Library
+from funasp.symbol import ASSIGNMENT_NAME
+from funasp.theory import create_clingcon
 from funasp.util.ast import ParsingException, RewritingException
 
 #: The exit code if parsing or rewriting fails, as in clingo.
@@ -29,6 +31,7 @@ class FaspApp(App):
         self._print_rewrite = False
         self._control: Optional[Control] = None
         self._errors: list[Exception] = []
+        self._clingcon = create_clingcon(library)
 
     def register_options(self, options: AppOptions) -> None:
         """Register the command-line options supported by this application."""
@@ -43,13 +46,14 @@ class FaspApp(App):
             self._set_prefix,
             argument="<prefix>",
         )
+        if self._clingcon is not None:
+            self._clingcon.register_options(options)
+        options.set_default_value("out-assign", f"{ASSIGNMENT_NAME}/2")
 
-    def print_model(
-        self, model: solve.Model, default_printer: Callable[[], None]
-    ) -> None:
-        """Delegate model printing to the wrapped control object."""
-        assert self._control is not None
-        self._control.print_model(model, default_printer)
+    def validate_options(self) -> None:
+        """Check the options of clingcon."""
+        if self._clingcon is not None:
+            self._clingcon.validate_options()
 
     def _set_prefix(self, prefix: str) -> None:
         """Store the prefix used for rewritten function predicates."""
@@ -63,6 +67,8 @@ class FaspApp(App):
             self._clingo_options,
             prefix,
             clingo_control,
+            show_assignments=clingo_control.mode != ClingoControlMode.Rewrite,
+            clingcon=self._clingcon,
         )
         try:
             self._control.parse_files(files)

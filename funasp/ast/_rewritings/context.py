@@ -1,6 +1,8 @@
 from typing import Iterable, Mapping
 
+from clingo_funasp import ast
 from clingo_funasp.ast import RewriteContext as ClingoRewriteContext
+from clingo_funasp.theory import Theory
 
 from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.core import Library
@@ -24,6 +26,9 @@ class RewriteContext:
         constants: Iterable[str] = (),
         known_functions: Iterable[SymbolSignature] = (),
         dependents: Mapping[SymbolSignature, Iterable[Dependent]] | None = None,
+        show_assignments: bool = False,
+        theories: Iterable[ast.statements.StatementTheory] = (),
+        theory: Theory | None = None,
     ):
         """
         Initialize the RewriteContext instance.
@@ -33,8 +38,12 @@ class RewriteContext:
         are the intensional functions assigned outside of these statements, whose
         uniqueness constraints have been added there, and ``dependents`` are the
         functions with auxiliary atoms derived from those of the known functions.
+        ``show_assignments`` shows functions as assignments instead of prefixed atoms.
+        ``theories`` are the theory definitions given outside of the statements, and
+        ``theory`` is the solver that rewrites the theory atoms, if any.
         """
         self.lib = lib
+        self.show_assignments = show_assignments
         self.prefix_function = prefix_function
         self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
         self.ctx.project_anonymous = True
@@ -50,8 +59,24 @@ class RewriteContext:
         self.dependents: dict[SymbolSignature, set[Dependent]] = {
             function: set(others) for function, others in (dependents or {}).items()
         }
+        #: Predicates added by the rewriting, in the order of their creation.
+        self.auxiliary_predicates: list[SymbolSignature] = []
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
+        self.theory = theory
+        #: Theory atoms that are directives, which do not depend on rule bodies.
+        self.theory_directives: set[SymbolSignature] = set()
+        for definition in theories:
+            self.add_theory(definition)
+
+    def add_theory(self, definition: ast.statements.StatementTheory) -> None:
+        """Add a theory definition, which clingo needs to rewrite theory atoms."""
+        self.ctx.add_theory(definition)
+        self.theory_directives.update(
+            SymbolSignature(atom.name, atom.arity)
+            for atom in definition.atoms
+            if atom.atom_type == ast.statements.TheoryAtomType.Directive
+        )
 
     def set_program_parameters(self, parameters: Iterable[str]) -> None:
         """

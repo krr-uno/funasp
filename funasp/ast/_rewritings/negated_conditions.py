@@ -31,7 +31,8 @@ Hence, ``AUXi(X) : q(X)`` is added to the body, with the auxiliary rule
 Negated aggregates are lifted as well if a function occurs in their bounds:
 ``not #count{...} = f(X)`` becomes ``not AUXi(X)`` with the rule
 ``AUXi(X) :- #count{...} = f(X).`` Unnesting the bound in place would require
-``f(X)`` to be defined, but the literal holds if it is not.
+``f(X)`` to be defined, but the literal holds if it is not. The same applies to
+negated theory atoms like ``not &sum{x} <= f(X)``.
 
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
@@ -66,7 +67,8 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
-from funasp.ast._rewritings.types import StatementWithBody
+from funasp.ast._rewritings.theory_atoms import TheoryAtom, TheoryAtomUnnester
+from funasp.ast._rewritings.types import StatementWithBody, SymbolSignature
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
@@ -77,6 +79,7 @@ from funasp.util.ast import (
 
 _Condition = Sequence[ast.literals.Literal]
 _Body = Sequence[ast.body.BodyLiteral]
+_BodyAtom = ast.body.BodyAggregate | ast.body.BodySetAggregate | ast.body.BodyTheoryAtom
 
 
 def _variables(nodes: Iterable[AST]) -> set[str]:
@@ -217,6 +220,11 @@ def global_variables(statement: ast.statements.Statement) -> set[str]:
             | ast.head.HeadSetAggregate,
         ):
             nodes.extend(guard for guard in (literal.left, literal.right) if guard)
+        elif isinstance(literal, TheoryAtom):
+            nodes.append(literal.name)
+            nodes.extend(elem for elem in literal.elements if not elem.condition)
+            if literal.right is not None:
+                nodes.append(literal.right)
         elif isinstance(literal, ast.head.HeadDisjunction):
             nodes.extend(
                 element
@@ -348,8 +356,14 @@ class ConditionLifter:
         # terms of a directive.
         literals: list[Any] = []
         statement.visit(literals.append)
+        theory_unnester = TheoryAtomUnnester(self.context, transformer.var_gen)
         for literal in literals:
-            if isinstance(literal, ast.statements.OptimizeTuple):
+            if isinstance(literal, TheoryAtom):
+                if getattr(literal, "sign", None) in (None, ast.literals.Sign.NoSign):
+                    transformer.unnested_functions.extend(
+                        theory_unnester.body_equations(literal)
+                    )
+            elif isinstance(literal, ast.statements.OptimizeTuple):
                 transformer.unnest(literal)
             elif isinstance(literal, ast.statements.Edge):
                 literal.transform(self.library, transformer.unnest, outer=False)
@@ -390,12 +404,14 @@ class ConditionLifter:
             ast.terms.TermVariable(self.library, location, name)
             for name in sorted(variables)
         )
+        name = self.context.lib.fresh_auxiliary_name()
+        self.context.auxiliary_predicates.append(SymbolSignature(name, len(arguments)))
         atom = create_literal(
             self.library,
             ast.terms.TermFunction(
                 self.library,
                 location,
-                self.context.lib.fresh_auxiliary_name(),
+                name,
                 [ast.terms.ArgumentTuple(self.library, arguments)],
             ),
         )
@@ -410,15 +426,20 @@ class ConditionLifter:
         self.auxiliary.append(self.rewrite_statement(rule))
         return atom
 
-    def _is_negated_aggregate(
-        self, literal: ast.body.BodyLiteral
-    ) -> TypeIs[ast.body.BodyAggregate | ast.body.BodySetAggregate]:
-        """Return whether the literal is a negated aggregate with a function in its bounds."""
+    def _is_negated_aggregate(self, literal: ast.body.BodyLiteral) -> TypeIs[_BodyAtom]:
+        """
+        Return whether the literal is a negated aggregate with a function in its bounds.
+
+        This includes theory atoms with functions that are evaluated in the body.
+        """
         if (
-            not isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
+            not isinstance(literal, _BodyAtom)
             or literal.sign == ast.literals.Sign.NoSign
         ):
             return False
+        if isinstance(literal, ast.body.BodyTheoryAtom):
+            unnester = TheoryAtomUnnester(self.context, FreshVariableGenerator())
+            return bool(unnester.body_equations(literal))
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.library, self.context.intensional_functions, FreshVariableGenerator()
         )
@@ -430,7 +451,7 @@ class ConditionLifter:
 
     def _lift_aggregate(
         self,
-        literal: ast.body.BodyAggregate | ast.body.BodySetAggregate,
+        literal: _BodyAtom,
         body: _Body,
         global_variables: set[str],
     ) -> ast.body.BodySimpleLiteral:
@@ -447,9 +468,7 @@ class ConditionLifter:
 
     def _binding_literals(
         self,
-        literal: (
-            ast.literals.Literal | ast.body.BodyAggregate | ast.body.BodySetAggregate
-        ),
+        literal: ast.literals.Literal | _BodyAtom,
         condition: _Condition,
         body: _Body,
     ) -> list[ast.body.BodyLiteral]:
@@ -556,7 +575,8 @@ class ConditionLifter:
             | ast.body.BodySetAggregate
             | ast.head.HeadAggregate
             | ast.head.HeadSetAggregate
-            | ast.statements.StatementOptimize,
+            | ast.statements.StatementOptimize
+            | TheoryAtom,
         ):
             in_head = isinstance(node, ast.head.HeadSetAggregate)
             elements = [

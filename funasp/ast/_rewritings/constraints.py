@@ -14,11 +14,12 @@ function that is now assigned again.
 
 A constraint only takes effect if the program part it belongs to is grounded, and
 then it covers the atoms known at that point. Hence, every program part gets the
-constraints of the functions that it assigns, with its own auxiliary atoms.
+constraints of the functions that it assigns, with its own auxiliary atoms. The same
+holds for the statements that show assignments (see ``show_assignments.py``).
 """
 
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Collection, Iterable, Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library, Location, Position
@@ -26,6 +27,10 @@ from clingo_funasp.symbol import Number
 
 from funasp.ast._rewritings.assigned_terms import parameter_terms
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.show_assignments import (
+    hide_atoms,
+    show_assignment,
+)
 from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.util.ast import create_body_literal, create_literal
 
@@ -154,13 +159,15 @@ class ProgramParts:
         """Return the auxiliary predicate for a function assigned in the given part."""
         name = part.functions.get(function)
         if name is None:
+            arity = function.arity + len(part.parameters)
             name = self._context.lib.fresh_definedness_name(
                 function.name,
-                function.arity + len(part.parameters),
+                arity,
                 self._context.prefix_function,
                 part.name,
             )
             part.functions[function] = name
+            self._context.auxiliary_predicates.append(SymbolSignature(name, arity))
         return name
 
     def derive_from(
@@ -221,15 +228,35 @@ class ProgramParts:
             )
             part.projected.add(function)
 
-    def constraints(self) -> list[ast.statements.Statement]:
+    def constraints(
+        self, shown: Collection[SymbolSignature] = ()
+    ) -> list[ast.statements.Statement]:
         """
         Generate the uniqueness constraints to append to the program.
+
+        The assignments of the functions in ``shown`` are shown in the parts that
+        assign them.
 
         A ``#program`` directive precedes the constraints of each part other than
         the one in which the program ends.
         """
-        library = self._context.lib.library
-        result: list[ast.statements.Statement] = []
+        context = self._context
+        library = context.lib.library
+        location = _location(library)
+        result: list[ast.statements.Statement] = [
+            hide_atoms(
+                library,
+                location,
+                f"{context.prefix_function}{function.name}",
+                function.arity + 1,
+            )
+            for function in sorted(shown)
+        ]
+        if context.show_assignments:
+            result.extend(
+                hide_atoms(library, location, name, arity)
+                for name, arity in context.auxiliary_predicates
+            )
         self._add_projected()
         current = self._current
         for part in self._parts.values():
@@ -238,16 +265,22 @@ class ProgramParts:
             if part is not current:
                 result.append(
                     ast.statements.StatementProgram(
-                        library, _location(library), part.name, part.parameters
+                        library, location, part.name, part.parameters
                     )
                 )
                 current = part
             result.extend(
-                _functional_constraint(self._context, function, name, part.parameters)
+                _functional_constraint(context, function, name, part.parameters)
                 for function, name in sorted(part.functions.items())
             )
             result.extend(
-                _functional_constraint(self._context, function)
+                _functional_constraint(context, function)
                 for function in sorted(part.projected)
+            )
+            result.extend(
+                show_assignment(context, location, function)
+                for function in sorted(
+                    (part.functions.keys() | part.projected).intersection(shown)
+                )
             )
         return result

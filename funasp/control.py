@@ -6,6 +6,7 @@ import clingo_funasp
 from clingo_funasp import ast
 from clingo_funasp import solve as clingo_solve
 from clingo_funasp import symbol
+from clingo_funasp.theory import Theory
 
 from funasp.ast import (
     RewriteContext,
@@ -17,6 +18,9 @@ from funasp.ast import (
 from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.core import Library
 from funasp.solve import Model
+from funasp.theory import clingcon_definition, create_clingcon, uses_clingcon
+
+_OnStats = Callable[[clingo_funasp.stats.Stats, clingo_funasp.stats.Stats], None]
 
 
 class Control:
@@ -27,26 +31,67 @@ class Control:
         options: Sequence[str] = (),
         prefix: str = "F",
         clingo_control: Optional[clingo_funasp.control.Control] = None,
+        *,
+        show_assignments: bool = False,
+        clingcon: Theory | None = None,
     ):
-        """Initialize the Control instance."""
+        """
+        Initialize the Control instance.
+
+        If ``show_assignments`` is set, functions are shown as assignments that
+        clingo's text output prints in their own section, instead of as prefixed
+        atoms. This requires that the whole program is parsed in one call.
+
+        ``clingcon`` is the theory object to use for constraints of clingcon. By
+        default, it is created when a program with such constraints is parsed.
+        """
         self.library = library
         self.clingo_control = clingo_control or clingo_funasp.control.Control(
             library.library, options, logger=library.clingo_logger
         )
         self.prefix = prefix
+        self._show_assignments = show_assignments
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
         self._dependents: dict[SymbolSignature, set[Dependent]] = {}
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
+        self._clingcon = clingcon
+        self._theories: list[ast.statements.StatementTheory] = []
+        #: The theory in use, which is None for programs without constraints.
+        self._theory: Theory | None = None
+
+    def _set_up_clingcon(
+        self,
+        statements: Sequence[Statement],
+        definitions: Sequence[ast.statements.StatementTheory],
+    ) -> None:
+        """Register clingcon if the statements have constraints of clingcon."""
+        clingcon = self._clingcon or create_clingcon(self.library)
+        defined = [*self._theories, *definitions]
+        if uses_clingcon(statements, defined, clingcon is not None):
+            assert clingcon is not None
+            self._theories.extend(clingcon_definition(self.library))
+            clingcon.register(self.clingo_control)
+            self._theory = clingcon
 
     def _join(self, statements: Sequence[Statement]) -> None:
         """Rewrite parsed statements and add them to the underlying clingo control."""
+        definitions = [
+            statement.original
+            for statement in statements
+            if isinstance(statement.original, ast.statements.StatementTheory)
+        ]
+        if self._theory is None:
+            self._set_up_clingcon(statements, definitions)
         rewrite_ctx = RewriteContext(
             self.library,
             self.prefix,
             constants=self.clingo_control.const_map,
             known_functions=self._functions,
             dependents=self._dependents,
+            show_assignments=self._show_assignments,
+            theories=self._theories,
+            theory=self._theory,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -59,6 +104,7 @@ class Control:
         )
         self._functions = rewrite_ctx.intensional_functions
         self._dependents = rewrite_ctx.dependents
+        self._theories.extend(definitions)
 
     def parse_files(self, files: Sequence[str]) -> None:
         """
@@ -126,15 +172,19 @@ class Control:
         self,
         assumptions: Sequence[tuple[clingo_funasp.symbol.Symbol, bool] | int] = (),
         on_unsat: Callable[[Sequence[int]], None] | None = None,
-        on_stats: (
-            Callable[[clingo_funasp.stats.Stats, clingo_funasp.stats.Stats], None]
-            | None
-        ) = None,
+        on_stats: _OnStats | None = None,
         on_finish: Callable[[clingo_funasp.solve.SolveResult], None] | None = None,
     ) -> Iterable[Model]:
         """Solve the current grounded program and yield wrapped FASP models."""
+        theory = self._theory
+        on_model: Callable[[clingo_solve.Model], None] | None = None
+        if theory is not None:
+            theory.prepare(self.clingo_control)
+            on_model = theory.on_model
+            on_stats = self._with_theory_statistics(theory, on_stats)
         with self.clingo_control.start_solve(
             assumptions=assumptions,
+            on_model=on_model,
             on_unsat=on_unsat,
             on_stats=on_stats,
             on_finish=on_finish,
@@ -143,6 +193,22 @@ class Control:
             for model in handle:
                 yield Model(model, self.prefix)
             self._result = handle.get()
+
+    @staticmethod
+    def _with_theory_statistics(
+        theory: Theory, on_stats: _OnStats | None
+    ) -> _OnStats | None:
+        """Let the theory add its statistics before they are passed to a callback."""
+        if on_stats is None:
+            return None
+
+        def callback(
+            step: clingo_funasp.stats.Stats, accu: clingo_funasp.stats.Stats
+        ) -> None:
+            theory.on_stats(step, accu)
+            on_stats(step, accu)
+
+        return callback
 
     def print_model(self, model: clingo_solve.Model, _: Callable[[], None]) -> None:
         """Print a model using the FASP-aware model formatter."""
@@ -153,7 +219,7 @@ class Control:
         """
         Main function to be called after parsing and grounding.
         """
-        self.clingo_control.main()
+        self.clingo_control.main(self._theory)
 
     def get_rewritten_program(self) -> str:
         """

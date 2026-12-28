@@ -28,6 +28,9 @@ _Aggregate = (
     | ast.head.HeadSetAggregate
 )
 
+#: The terms in theory atoms have no pools, but the conditions of their elements do.
+_TheoryAtom = ast.body.BodyTheoryAtom | ast.head.HeadTheoryAtom
+
 #: The attributes of a directive in which a pool stands for several directives.
 _DIRECTIVES: dict[Any, tuple[str, ...]] = {
     ast.statements.StatementEdge: (),
@@ -101,6 +104,8 @@ class _PoolExpander:
         """Return the replacements of a head or body literal, one for each statement."""
         if isinstance(node, _Simple):
             return self.expand(node)
+        if isinstance(node, _TheoryAtom):
+            return [self.expand_elements(node)]
         if not isinstance(node, _Aggregate):
             return [node]
         node = self.expand_elements(node)

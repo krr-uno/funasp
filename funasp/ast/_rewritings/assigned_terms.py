@@ -261,12 +261,15 @@ def _share_body(
     if not variables <= _bound_variables(context, statement.body):
         return [statement]
     used = sorted(variables & collect_variables(statement.head))
+    auxiliary_name = context.lib.fresh_auxiliary_name()
     atom = _auxiliary_atom(
         context,
         location,
-        context.lib.fresh_auxiliary_name(),
+        auxiliary_name,
         [ast.terms.TermVariable(library, location, name) for name in used],
     )
+    arity = len(used) + len(context.program_parameters)
+    context.auxiliary_predicates.append(SymbolSignature(auxiliary_name, arity))
     return [
         statement.update(library, head=ast.head.HeadSimpleLiteral(library, atom)),
         statement.update(library, body=[ast.body.BodySimpleLiteral(library, atom)]),

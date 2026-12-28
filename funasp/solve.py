@@ -4,7 +4,7 @@ from clingo_funasp import solve
 from clingo_funasp.symbol import Symbol, SymbolType
 
 from funasp.core import is_auxiliary_name
-from funasp.symbol import FunctionSymbol
+from funasp.symbol import FunctionSymbol, is_assignment, is_cost
 
 
 class Model:
@@ -39,7 +39,8 @@ class Model:
         """
         Return the list of atoms, terms, or CSP assignments in the model.
 
-        Function atoms and auxiliary atoms added by the rewriting are left out.
+        Function atoms, auxiliary atoms added by the rewriting, and the values of
+        variables and the cost added by clingcon are left out.
 
         Parameters
         ----------
@@ -66,6 +67,8 @@ class Model:
             or not (
                 symbol.name.startswith(self.prefix)
                 or is_auxiliary_name(symbol.name, self.prefix)
+                or is_assignment(symbol)
+                or is_cost(symbol)
             )
         ]
 
@@ -76,12 +79,20 @@ class Model:
         terms: bool = False,
         theory: bool = False,
     ) -> Sequence[FunctionSymbol]:
-        """Return the shown function assignments extracted from the underlying model."""
+        """
+        Return the shown function assignments extracted from the underlying model.
+
+        With ``shown`` or ``theory``, this includes the variables of clingcon.
+        """
         return [
-            FunctionSymbol.from_symbol(symbol, len(self.prefix))
+            (
+                FunctionSymbol.from_assignment(symbol)
+                if is_assignment(symbol)
+                else FunctionSymbol.from_symbol(symbol, len(self.prefix))
+            )
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
-            and symbol.name.startswith(self.prefix)
+            and (symbol.name.startswith(self.prefix) or is_assignment(symbol))
             and not is_auxiliary_name(symbol.name, self.prefix)
         ]
 
