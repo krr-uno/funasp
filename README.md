@@ -177,7 +177,9 @@ outside of constraints: write `&sum { start(a) } < start(b)` and not
 `start(a) < start(b)`. As in clingcon, conditions in `&dom`, `&nsum`, `&distinct`, and
 `&disjoint` must not depend on the solution, so functions defined by choices cannot
 be used in elements with conditions there. See
-[scheduling.lp](examples/scheduling.lp) for a complete example.
+[scheduling.lp](examples/constraints/scheduling.lp) for a complete example. The folder
+[examples/constraints](examples/constraints) has more, some of them adapted from
+clingcon.
 
 The version of clingcon for clingo 6 is only available on TestPyPI. Install it
 without its dependencies:

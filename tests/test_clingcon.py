@@ -16,7 +16,20 @@ from funasp.core import Library
 from funasp.theory import create_clingcon
 from funasp.util.ast import RewritingException
 
-EXAMPLE = Path(__file__).parent.parent / "examples" / "scheduling.lp"
+ROOT = Path(__file__).parent.parent
+EXAMPLES_PATH = ROOT / "examples" / "constraints"
+
+#: The number of models of each example without optimization, or ``None``, and a part
+#: of its last model, which is optimal otherwise.
+EXAMPLES = {
+    "flowshop.lp": (None, "end=16"),
+    "flowshop_disjoint.lp": (None, "end=16"),
+    "knapsack.lp": (None, "total=13"),
+    "n_queens.lp": (92, "row(8)="),
+    "purchase.lp": (None, "buy(large)=0 buy(medium)=2 buy(small)=1"),
+    "scheduling.lp": (None, "end=6"),
+    "send_more_money.lp": (1, "d=7 e=5 m=1 n=6 o=0 r=8 s=9 y=2"),
+}
 
 HAS_CLINGCON = importlib.util.find_spec("clingcon") is not None
 
@@ -154,6 +167,20 @@ class TestClingcon(unittest.TestCase):
                 self.assertTrue(models)
                 self.assertEqual(models, clingcon_models(expected))
 
+    def test_examples(self):
+        """The examples have the expected solutions."""
+        files = {path.name for path in EXAMPLES_PATH.glob("*.lp")}
+        self.assertEqual(files, set(EXAMPLES))
+        for name, (number, expected) in EXAMPLES.items():
+            with self.subTest(name):
+                control = Control(Library(), ["0"])
+                control.parse_files([str(EXAMPLES_PATH / name)])
+                control.ground()
+                models = [str(model) for model in control.solve()]
+                self.assertIn(expected, models[-1])
+                if number is not None:
+                    self.assertEqual(len(models), number)
+
     def test_optimization(self):
         """The last model is optimal, and the cost is not among the symbols."""
         for translate in ("0", "10000"):
@@ -212,8 +239,14 @@ class TestClingcon(unittest.TestCase):
     def test_app(self):
         """The application prints variables and passes options to clingcon."""
         result = subprocess.run(
-            [sys.executable, "funasp", EXAMPLE, "--quiet=1", "--translate-opt=0"],
-            cwd=EXAMPLE.parent.parent,
+            [
+                sys.executable,
+                "funasp",
+                EXAMPLES_PATH / "scheduling.lp",
+                "--quiet=1",
+                "--translate-opt=0",
+            ],
+            cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
@@ -239,7 +272,7 @@ class TestWithoutClingcon(unittest.TestCase):
                 str(context.exception),
             )
             self.assertIn("not installed", str(context.exception))
-            code = main(["--outf=3", str(EXAMPLE.parent / "family.lp")])
+            code = main(["--outf=3", str(ROOT / "examples" / "family.lp")])
             self.assertEqual(code, 10)
 
     def test_own_theory(self):
