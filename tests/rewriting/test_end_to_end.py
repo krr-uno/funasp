@@ -189,6 +189,27 @@ class TestEndToEnd(unittest.TestCase):
         """Sort the atoms in each line of a model."""
         return [sorted(line.split()) for line in model.split("\n")]
 
+    def test_format_strings(self):
+        """Format strings work as in clingo, and functions are evaluated in them."""
+        cases = {
+            "no function": ('p(f"x{1+1}y").', ['p("x2y")']),
+            "variable": ('q(1). p(f"{X:>3}") :- q(X).', ['p("  1") q(1)']),
+            "function": (
+                'f := 1. f(1) := 2. p(f"{f}-{f(f)+1}").',
+                ['p("1-3")\nf(1)=2 f=1'],
+            ),
+            "assigned value": ('f := 1. g := f"v{f}".', ['f=1 g="v1"']),
+            "body": ('f := 1. q :- f"v{f}" = "v1".', ["q\nf=1"]),
+            "undefined function": (
+                '{ f := 1 }. p(f"{f}"). q :- not p(f"{f}"). '
+                'r :- #count{ X : X = 1, not p(f"{f}") } = 1.',
+                ["q r", 'p("1")\nf=1'],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(program), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]
