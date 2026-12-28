@@ -49,10 +49,10 @@ class _VariableCollector:
 
     def _collect_vars(self, node: AST) -> None:
         """Recursively collect variables from the given AST subtree."""
-        if isinstance(node, ast.terms.TermVariable):
+        if isinstance(node, ast.terms.TermVariable | ast.theory.TheoryTermVariable):
             self.used.add(node.name)
             return
-        if isinstance(node, ast.terms.TermSymbolic):
+        if isinstance(node, ast.terms.TermSymbolic | ast.theory.TheoryTermSymbolic):
             return
         node.visit(self._collect_vars)
 

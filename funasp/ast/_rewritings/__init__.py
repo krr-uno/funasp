@@ -12,6 +12,7 @@ ASP program, mirroring the old FASP-node pipeline:
 2. Per statement: expand pools that contain intensional functions, lift negated condition literals over intensional functions into
    auxiliary rules, unnest intensional functions, rename parser prefixes to the
    configured prefix, rewrite functional equalities into prefixed literals,
+   let the theory solver rewrite its theory atoms,
    run clingo's statement rewriting, and restore the prefixed literals whose
    unpooled arity is not intensional. Constants and the parameters of the
    current program part are protected from clingo's simplifications.
@@ -38,6 +39,7 @@ from .prefixes import rename_prefixes
 from .restore import restore_non_intensional_functions
 from .show_assignments import select_shown_functions
 from .some_assignments import rewrite_some_assignments
+from .theory_atoms import rewrite_theory_atoms
 from .unnesting import unnest_statement
 
 
@@ -82,6 +84,8 @@ def rewrite_statements(
             context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
+        if isinstance(stmt.original, ast.statements.StatementTheory):
+            context.add_theory(stmt.original)
         new_statements.append(stmt)
     context.set_program_parameters(())
     for stmt in new_statements:
@@ -92,6 +96,7 @@ def rewrite_statements(
         stmt.rewrite(partial(unnest_statement, context))
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))
+        stmt.rewrite(partial(rewrite_theory_atoms, context))
         stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
         stmt.rewrite(partial(restore_non_intensional_functions, context))
 

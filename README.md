@@ -148,5 +148,46 @@ The option `--out-assign` changes the format. For example,
 `--out-assign='Values:,__csp/2:%0 := %1'` prints `f(t) := v` below the caption
 `Values:`. With `--outf=2`, the JSON output contains terms `__csp(f(t),v)`.
 
+### Constraints over integers with clingcon
+
+funasp accepts the constraints of [clingcon](https://docs.potassco.org/clingcon/)
+if its Python package is installed. Functions of funasp can be used in them:
+
+```prolog
+duration(a) := 3.
+duration(b) := duration(a)+1.
+&dom { 0..20 } = start(T) :- task(T).                % start(a) and start(b) are
+&sum { start(T); duration(T) } <= end :- task(T).    % integer variables of clingcon
+&minimize { end }.
+late(T) :- task(T), &sum { start(T) } >= 3.
+```
+
+A term over a function that some rule assigns, like `duration(T)`, stands for the
+value of the function. Any other term, like `start(T)`, is the name of a variable
+of clingcon. Variables always have a value, but functions can be undefined:
+
+- In an element with a condition, like `&sum { duration(T)*x(T) : task(T) } <= 9`, the
+  elements with an undefined function are left out, as in `#sum`.
+- Otherwise, a constraint in a body is false and a constraint in a head is not
+  imposed if a function in it is undefined, as for the comparison `duration(T) <= 9`.
+
+The values of the variables are printed together with the functions, and the
+options of clingcon are available (`funasp --help=3`). The values cannot be used
+outside of constraints: write `&sum { start(a) } < start(b)` and not
+`start(a) < start(b)`. As in clingcon, conditions in `&dom`, `&nsum`, `&distinct`, and
+`&disjoint` must not depend on the solution, so functions defined by choices cannot
+be used in elements with conditions there. See
+[scheduling.lp](examples/scheduling.lp) for a complete example.
+
+The version of clingcon for clingo 6 is only available on TestPyPI. Install it
+without its dependencies:
+
+```bash
+pip install --no-deps --index-url https://test.pypi.org/simple/ clingcon==5.3.0.post18
+```
+
+Without `--no-deps`, pip also installs the package `clingo`, whose library file overwrites
+the one of `clingo-funasp`, so that funasp no longer has its own parser.
+
 More examples covering each of these constructs can be found in the `examples`
 folder.

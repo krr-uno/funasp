@@ -10,10 +10,9 @@ already prefixed atoms).
 """
 
 from functools import singledispatchmethod
-from typing import Any, List, Set
+from typing import Any, List
 
 from clingo_funasp import ast
-from clingo_funasp.core import Library
 
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
@@ -21,6 +20,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
+from funasp.ast._rewritings.theory_atoms import TheoryAtomUnnester
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
@@ -39,12 +39,12 @@ class StatementUnnestTransformer:
 
     def __init__(
         self,
-        lib: Library,
-        intensional_functions: Set[SymbolSignature],
+        context: RewriteContext,
     ):
         """Initialize the statement-level unnesting transformer."""
-        self.lib = lib
-        self.intensional_functions = intensional_functions
+        self.context = context
+        self.lib = context.lib.library
+        self.intensional_functions = context.intensional_functions
 
     def transform_statement(
         self, node: ast.statements.Statement
@@ -131,8 +131,18 @@ class StatementUnnestTransformer:
     ](
         self, node: T, var_gen: FreshVariableGenerator
     ) -> T | None:
-        """Default: leave the node, such as a theory atom, unchanged."""
-        return None
+        """Default: leave the node unchanged."""
+        return None  # pragma: no cover
+
+    @_rewrite_literal.register(ast.body.BodyTheoryAtom)
+    @_rewrite_literal.register(ast.head.HeadTheoryAtom)
+    def _[A: (ast.body.BodyTheoryAtom, ast.head.HeadTheoryAtom)](
+        self, node: A, var_gen: FreshVariableGenerator
+    ) -> A | None:
+        """Rewrite a theory atom, whose terms have their own representation."""
+        atom, comparisons = TheoryAtomUnnester(self.context, var_gen).unnest(node)
+        self.body_literal_transformer.unnested_functions.extend(comparisons)
+        return atom
 
     @_rewrite_literal.register
     def _(
@@ -610,9 +620,7 @@ def unnest_statement(
     As in clingo, ``#edge (a,b;c,d).`` abbreviates one directive for each edge,
     so an undefined function in one edge does not affect the others.
     """
-    transformer = StatementUnnestTransformer(
-        context.lib.library, context.intensional_functions
-    )
+    transformer = StatementUnnestTransformer(context)
     statements: list[ast.statements.Statement] = [statement]
     if isinstance(statement, ast.statements.StatementEdge) and len(statement.pool) > 1:
         statements = [

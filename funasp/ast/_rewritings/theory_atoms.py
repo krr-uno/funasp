@@ -1,0 +1,234 @@
+"""
+Unnesting of intensional functions in theory atoms.
+
+Clingo has its own representation for the terms in a theory atom such as
+``&sum { start(T); dur(T) } <= end``. A term over an intensional function stands
+for the value of the function there, as everywhere else in a program. Any other
+term, like ``start(T)`` above if no rule assigns it, belongs to the theory. For
+clingcon, it is the name of an integer variable.
+
+The equation for the value goes to the scope of the function:
+
+- In an element with a condition, it is added to the condition. The element is
+  left out where the function is undefined, as in an aggregate.
+- In an element without a condition or in the guard, it is added to the body.
+  The atom is then read like a comparison, which is false over an undefined
+  function. (Such elements are not given a condition because several constraints
+  of clingcon do not support conditions that depend on the solution.)
+- Directives like ``&minimize`` cannot depend on a body, so the equation is
+  always added to the condition, as in ``#minimize``.
+"""
+
+from typing import Any, Iterable
+
+from clingo_funasp import ast
+from clingo_funasp.core import Logger
+from clingo_funasp.symbol import SymbolType
+
+from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
+from funasp.ast._rewritings.types import SymbolSignature
+from funasp.util.ast import (
+    FreshVariableGenerator,
+    RewritingException,
+    SemanticError,
+)
+from funasp.util.iterables import map_none
+
+TheoryAtom = ast.body.BodyTheoryAtom | ast.head.HeadTheoryAtom
+
+_Comparisons = list[ast.literals.LiteralComparison]
+
+
+def theory_atom_signature(atom: TheoryAtom) -> SymbolSignature:
+    """Return the name and arity of a theory atom."""
+    name = atom.name
+    assert isinstance(name, ast.terms.TermFunction)
+    if len(name.pool) != 1:
+        message = "names of theory atoms cannot be pooled"
+        raise RewritingException([SemanticError(atom.location, message)])
+    return SymbolSignature(name.name, len(name.pool[0].arguments))
+
+
+def _is_shown_signature(term: Any) -> bool:
+    """Return whether a theory term has the form ``name/arity``."""
+    return (
+        isinstance(term, ast.theory.TheoryTermUnparsed)
+        and len(term.elements) == 2
+        and isinstance(term.elements[0].term, ast.theory.TheoryTermSymbolic)
+        and not term.elements[0].operators
+        and list(term.elements[1].operators) == ["/"]
+    )
+
+
+def has_own_scope(
+    context: RewriteContext,
+    element: ast.theory.TheoryAtomElement,
+    signature: SymbolSignature,
+) -> bool:
+    """Return whether the functions in an element are evaluated in its condition."""
+    return bool(element.condition) or signature in context.theory_directives
+
+
+class TheoryAtomUnnester:
+    """Replace the intensional functions in theory atoms by variables."""
+
+    def __init__(
+        self, context: RewriteContext, variable_generator: FreshVariableGenerator
+    ) -> None:
+        """Initialize the unnester with the generator for the fresh variables."""
+        self.context = context
+        self.library = context.lib.library
+        self.var_gen = variable_generator
+
+    def _transformer(self) -> UnnestFunctionsInLiteralsTransformer:
+        """Return a transformer that collects the equations of one scope."""
+        return UnnestFunctionsInLiteralsTransformer(
+            self.library, self.context.intensional_functions, self.var_gen
+        )
+
+    def _is_intensional(self, term: Any) -> bool:
+        """Return whether a theory term is an intensional function term."""
+        if isinstance(term, ast.theory.TheoryTermFunction):
+            signature = SymbolSignature(term.name, len(term.arguments))
+        elif (
+            isinstance(term, ast.theory.TheoryTermSymbolic)
+            and term.symbol.type == SymbolType.Function
+        ):
+            signature = SymbolSignature(term.symbol.name, len(term.symbol.arguments))
+        else:
+            return False
+        return signature in self.context.intensional_functions
+
+    def _to_term(self, theory_term: Any) -> ast.terms.Term:
+        """
+        Convert a theory term into the clingo term with the same text.
+
+        Theory terms are sequences of terms and operators. Parsing the text
+        applies the precedence of the operators in clingo.
+        """
+        location = theory_term.location
+
+        def relocate(node: Any) -> Any:
+            """Replace the locations, which refer to the parsed text."""
+            new = node.transform(self.library, relocate) or node
+            if hasattr(new, "location"):
+                return new.update(self.library, location=location)
+            return new
+
+        try:
+            term = ast.parse_term(
+                self.library, str(theory_term), Logger(lambda _: None)
+            )
+        except RuntimeError:
+            message = f"invalid arguments of an intensional function: '{theory_term}'"
+            raise RewritingException([SemanticError(location, message)]) from None
+        result = relocate(term)
+        assert isinstance(result, ast.terms.Term)
+        return result
+
+    def _unnest_term(
+        self, node: Any, transformer: UnnestFunctionsInLiteralsTransformer
+    ) -> Any | None:
+        """Replace the functions in a theory term or guard by variables."""
+        if self._is_intensional(node):
+            variable = transformer.unnest(self._to_term(node), outer=False)
+            assert isinstance(variable, ast.terms.TermVariable)
+            return ast.theory.TheoryTermVariable(
+                self.library, node.location, variable.name, False
+            )
+        if isinstance(
+            node, ast.theory.TheoryTermSymbolic | ast.theory.TheoryTermVariable
+        ):
+            return None
+        return node.transform(self.library, self._unnest_term, transformer)
+
+    def _unnest_element(
+        self,
+        element: ast.theory.TheoryAtomElement,
+        signature: SymbolSignature,
+        outer: UnnestFunctionsInLiteralsTransformer,
+    ) -> ast.theory.TheoryAtomElement | None:
+        """Rewrite an element, leaving equations for the body in ``outer``."""
+        in_condition = has_own_scope(self.context, element, signature)
+        transformer = self._transformer() if in_condition else outer
+        terms = map_none(
+            lambda term: (
+                None
+                if signature == ("show", 0) and _is_shown_signature(term)
+                else self._unnest_term(term, transformer)
+            ),
+            element.tuple,
+        )
+        condition = map_none(
+            lambda literal: transformer.unnest(literal, outer=False), element.condition
+        )
+        update: dict[str, Any] = {}
+        if terms is not None:
+            update["tuple"] = terms
+        if in_condition and (equations := transformer.pop_all_unnested_functions()):
+            condition = [
+                *(condition or element.condition),
+                *(
+                    equation.update(self.library, sign=ast.literals.Sign.NoSign)
+                    for equation in equations
+                ),
+            ]
+        if condition is not None:
+            update["condition"] = condition
+        return element.update(self.library, **update) if update else None
+
+    def unnest[A: (ast.body.BodyTheoryAtom, ast.head.HeadTheoryAtom)](
+        self, atom: A
+    ) -> tuple[A | None, _Comparisons]:
+        """
+        Return the rewritten atom and the equations to add to the body.
+
+        The atom is None if it has no intensional functions.
+        """
+        signature = theory_atom_signature(atom)
+        outer = self._transformer()
+        update: dict[str, Any] = {}
+        elements = map_none(
+            lambda element: self._unnest_element(element, signature, outer),
+            atom.elements,
+        )
+        if elements is not None:
+            update["elements"] = elements
+        if atom.right is not None:
+            right = self._unnest_term(atom.right, outer)
+            if right is not None:
+                update["right"] = right
+        return (
+            atom.update(self.library, **update) if update else None,
+            outer.pop_all_unnested_functions(),
+        )
+
+    def body_equations(self, atom: TheoryAtom) -> _Comparisons:
+        """Return the equations that rewriting the atom adds to the body."""
+        node: Any = atom
+        return self.unnest(node)[1]
+
+
+def theory_atoms(statement: ast.statements.Statement) -> Iterable[TheoryAtom]:
+    """Return the theory atoms in the head and body of a statement."""
+    literals: list[Any] = [
+        getattr(statement, "head", None),
+        *getattr(statement, "body", ()),
+    ]
+    return [literal for literal in literals if isinstance(literal, TheoryAtom)]
+
+
+def rewrite_theory_atoms(
+    context: RewriteContext, statement: ast.statements.Statement
+) -> list[ast.statements.Statement]:
+    """Let the theory solver of the context, if any, rewrite a statement."""
+    if context.theory is None:
+        return [statement]
+    result: list[ast.statements.Statement] = []
+    try:
+        context.theory.rewrite(statement, result.append)
+    except RuntimeError as e:
+        message = str(e).removeprefix(f"{statement.location}: ")
+        raise RewritingException([SemanticError(statement.location, message)]) from e
+    return result

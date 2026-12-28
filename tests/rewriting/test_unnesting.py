@@ -54,12 +54,26 @@ class TestUnnestStatement(unittest.TestCase):
             ["p(X) :- q(X); not r(X)."],
         )
 
-    def test_theory_atom_no_change(self):
-        """Theory atoms are not unnested."""
-        self.assertEqual(
-            self.unnest("p(X) :- q(X); &t { f(X) }.", {"f/1"}),
-            ["p(X) :- q(X); &t { f(X) }."],
-        )
+    def test_theory_atoms(self):
+        """Functions in theory atoms are evaluated in the condition or the body."""
+        cases = {
+            "&t { f(X); g(X) } :- q(X).": "&t { FUN; g(X) } :- q(X); f(X)=FUN.",
+            "p :- &t { 2*g(f(X)-1): q(X) } <= c.": (
+                "p :- &t { 2 * g(FUN - 1): q(X), f(X)=FUN } <= FUN2; c=FUN2."
+            ),
+            "&t { x: not not p(f(X)), q(f(X)) }.": (
+                "&t { x: not not p(FUN), q(FUN2), f(X)=FUN, f(X)=FUN2 }."
+            ),
+            "&t { x } >= f(f(X)+c) :- q(X).": (
+                "&t { x } >= FUN3 :- q(X); f(X)=FUN; c=FUN2; f(FUN+FUN2)=FUN3."
+            ),
+            '&t { (c,"c",-c,FUN) } :- q(FUN).': (
+                '&t { (FUN2,"c",- FUN3,FUN) } :- q(FUN); c=FUN2; c=FUN3.'
+            ),
+        }
+        for code, expected in cases.items():
+            with self.subTest(code):
+                self.assertEqual(self.unnest(code, {"f/1", "c/0"}), [expected])
 
     def test_unchanged_statements_are_identical(self):
         """Statements without intensional functions are returned as is."""
@@ -80,6 +94,7 @@ class TestUnnestStatement(unittest.TestCase):
             #external s(X) : q(X). [true]
             #heuristic q(X) : q(X). [X@1,true]
             #edge (X,1) : q(X).
+            &t { g(X)+1: q(X); g } <= g :- &t { X } > 1, q(X).
             """,
         )
         for statement in statements[1:]:
@@ -101,9 +116,7 @@ class TestUnnestStatement(unittest.TestCase):
             "#heuristic p(f). [f@f,f]": [
                 "#heuristic p(FUN): f=FUN; f=FUN2; f=FUN3; f=FUN4. [FUN2@FUN4,FUN3]"
             ],
-            "#heuristic p : p(f). [1,true]": [
-                "#heuristic p: p(FUN); f=FUN. [1,true]"
-            ],
+            "#heuristic p : p(f). [1,true]": ["#heuristic p: p(FUN); f=FUN. [1,true]"],
             "#edge (f,2;2,1) : q.": ["#edge (FUN,2): q; f=FUN.", "#edge (2,1): q."],
         }
         for code, expected in cases.items():
@@ -273,9 +286,14 @@ class TestUnnestStatement(unittest.TestCase):
             "visited(next(start))",
             ["next/1", "start/0"],
             "visited(FUN2)",
-            expected_unnested_functions=["start=FUN", "next(FUN)=FUN2" ],
+            expected_unnested_functions=["start=FUN", "next(FUN)=FUN2"],
         )
 
     def test_comparison_with_pool(self):
         """Test symbolic literal1."""
-        self.assertEqualUnnestingLiteral("a(1;2,3) = a(4;5,6)", ["a/2"], "a(1;2,3) = FUN", expected_unnested_functions=["a(4;5,6)=FUN"])
+        self.assertEqualUnnestingLiteral(
+            "a(1;2,3) = a(4;5,6)",
+            ["a/2"],
+            "a(1;2,3) = FUN",
+            expected_unnested_functions=["a(4;5,6)=FUN"],
+        )
