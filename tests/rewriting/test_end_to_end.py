@@ -295,6 +295,37 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(choice + program), expected)
 
+    def test_directives_with_functions(self):
+        """Functions are evaluated in directives as in rules."""
+        cases = {
+            "show term": ("{ f := 1 }. #show p(f). #show.", ["", "p(1)"]),
+            "show body": ("p(1). f := 1. #show a : p(f). #show b : p(f+1). #show.", ["a"]),
+            "show body, undefined": (
+                "{ f := 1 }. #show a : f > 0. #show b : not f > 0. #show.",
+                ["a", "b"],
+            ),
+            "show body, negation": (
+                "p(1). { f := 1 }. #show a : not not p(f). #show b : not p(f). #show.",
+                ["a", "b"],
+            ),
+            "external": (
+                "f := 1. #external a(f) : f > 0. [true] #external a(2) : f > 1. [true]"
+                "b(X) :- a(X). #show b/1.",
+                ["b(1)"],
+            ),
+            "external type": (
+                "f := true. #external a. [f] b :- a. #show b/0.",
+                ["b"],
+            ),
+            "edge": (
+                "f := 1. { a; b }. #edge (f,2) : a. #edge (2,f) : b. #show a/0. #show b/0.",
+                ["", "a", "b"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(program), expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]

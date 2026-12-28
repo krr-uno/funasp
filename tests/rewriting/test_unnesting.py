@@ -34,7 +34,11 @@ class TestUnnestStatement(unittest.TestCase):
             },
         )
         statements = parse_string(self.lib, code)
-        return [str(unnest_statement(context, s.original)) for s in statements[1:]]
+        return [
+            str(new)
+            for s in statements[1:]
+            for new in unnest_statement(context, s.original)
+        ]
 
     def test_negated_body_literal(self):
         """A negated body literal with an intensional function becomes conditional."""
@@ -71,13 +75,40 @@ class TestUnnestStatement(unittest.TestCase):
             { r(X): q(X) } :- a.
             #minimize { X: q(X) }.
             :~ q(X). [X]
+            #show r(X) : q(X).
+            #project q(X) : q(X).
+            #external s(X) : q(X). [true]
+            #heuristic q(X) : q(X). [X@1,true]
+            #edge (X,1) : q(X).
             """,
         )
         for statement in statements[1:]:
             with self.subTest(statement=str(statement.original)):
-                self.assertIs(
-                    unnest_statement(context, statement.original), statement.original
-                )
+                (new,) = unnest_statement(context, statement.original)
+                self.assertIs(new, statement.original)
+
+    def test_directives(self):
+        """Functions in the terms and bodies of directives are unnested."""
+        cases = {
+            "#show p(f).": ["#show p(FUN): f=FUN."],
+            "#show f.": ["#show FUN: f=FUN."],
+            "#show a : p(f), not p(f).": [
+                "#show a: p(FUN); #false: p(FUN2), f=FUN2; f=FUN."
+            ],
+            "#project p(f).": ["#project p(FUN): f=FUN."],
+            "#external p(f) : q.": ["#external p(FUN): q; f=FUN."],
+            "#external p. [f]": ["#external p: f=FUN. [FUN]"],
+            "#heuristic p(f). [f@f,f]": [
+                "#heuristic p(FUN): f=FUN; f=FUN2; f=FUN3; f=FUN4. [FUN2@FUN4,FUN3]"
+            ],
+            "#heuristic p : p(f). [1,true]": [
+                "#heuristic p: p(FUN); f=FUN. [1,true]"
+            ],
+            "#edge (f,2;2,1) : q.": ["#edge (FUN,2): q; f=FUN.", "#edge (2,1): q."],
+        }
+        for code, expected in cases.items():
+            with self.subTest(code):
+                self.assertEqual(self.unnest(code, {"f/0"}), expected)
 
     def test_symbolic_function(self):
         """An intensional function nested in a symbolic term is unnested.
