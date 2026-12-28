@@ -51,6 +51,8 @@ cell(X,Y) := #some{1..9} :- X=0..8, Y=0..8.    % each cell gets one digit
 next(X) := #some{ Y : edge(X,Y) } :- vertex(X).
 ```
 A `#some{ ... }` choice rule state that **exactly one** value from its set is nondeterministically assigned to the function, if its set is non-empty.
+A pool or interval on the left stands for several functions, each of which gets its own value.
+For instance, `cell(0..8,0..8) := #some{1..9}.` assigns one digit to each cell.
 
 Alternatviely, we can use the usual syntax clingo choice rules by wrapping the head in braces turns the assignment into a *choice*: the function
 may take the value or be left undefined.

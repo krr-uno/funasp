@@ -571,6 +571,27 @@ class TermTransformer[T2: ast.terms.TermOrProjection, **P]:
         return term.transform(self.library, self._apply, depth, *args, **kwargs)
 
 
+def has_several_values(node: AST) -> bool:
+    """Return whether a term contains an interval or a pool."""
+    found = (
+        isinstance(node, ast.terms.TermBinaryOperation)
+        and node.operator_type == ast.terms.BinaryOperator.Interval
+    ) or (
+        isinstance(
+            node, ast.terms.TermAbsolute | ast.terms.TermFunction | ast.terms.TermTuple
+        )
+        and len(node.pool) > 1
+    )
+
+    def visit(node: AST) -> None:
+        nonlocal found
+        found = found or has_several_values(node)
+
+    if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+        node.visit(visit)
+    return found
+
+
 def make_equation(
     library: Library,
     loc: Location,

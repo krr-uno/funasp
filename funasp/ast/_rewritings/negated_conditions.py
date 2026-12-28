@@ -71,6 +71,7 @@ from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
     create_literal,
+    has_several_values,
     make_equation,
 )
 
@@ -128,27 +129,6 @@ def _has_partial_arithmetic(node: AST) -> bool:
     return found
 
 
-def _has_several_values(node: AST) -> bool:
-    """Return whether a term contains an interval or a pool."""
-    found = (
-        isinstance(node, ast.terms.TermBinaryOperation)
-        and node.operator_type == ast.terms.BinaryOperator.Interval
-    ) or (
-        isinstance(
-            node, ast.terms.TermAbsolute | ast.terms.TermFunction | ast.terms.TermTuple
-        )
-        and len(node.pool) > 1
-    )
-
-    def visit(node: AST) -> None:
-        nonlocal found
-        found = found or _has_several_values(node)
-
-    if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
-        node.visit(visit)
-    return found
-
-
 def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]:
     """
     Return arithmetic terms that are defined if the ones in the literal are.
@@ -168,7 +148,7 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
             | ast.terms.TermBinaryOperation
             | ast.terms.TermUnaryOperation,
         ):
-            if _has_several_values(node):
+            if has_several_values(node):
                 node.visit(visit, True)
             else:
                 result.append(node)
