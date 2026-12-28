@@ -187,7 +187,7 @@ class TestControl(unittest.TestCase):
 
         # NOTE: No Error raised? app.py line:67-68
         out, err = self.execute_app([example_file])
-        self.assertIn("undefined intensional function a/1", err)
+        self.assertIn("undefined intensional function a\\0", err)
         self.assert_models(
             [example_file],
             [""],

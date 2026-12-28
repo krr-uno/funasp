@@ -7,6 +7,7 @@ Currently this hosts :class:`Library`, a wrapper around the clingo
 carries the ``processing_statement`` text used in error reports.
 """
 
+import re
 import typing
 
 from clingo_funasp import ast
@@ -137,13 +138,13 @@ class Library:
                 text=f"operation undefined in:\n  {statement}",
                 notes=(note, *message.notes),
             )
-        if message.text.startswith("undefined predicate F"):
+        # An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
+        if match := re.fullmatch(r"undefined predicate F(\w+)/(\d+)", message.text):
             if str(message.location) == "<functional>:0:0-0":
                 return None
+            name, arity = match[1], int(match[2]) - 1
             return message._replace(
-                text=message.text.replace(
-                    "undefined predicate F", "undefined intensional function "
-                )
+                text=f"undefined intensional function {name}\\{arity}"
             )
         return message
 
