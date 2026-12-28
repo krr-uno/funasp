@@ -1,0 +1,159 @@
+"""
+Expansion of pools that contain intensional functions.
+
+In clingo, ``p(f;2).`` abbreviates ``p(f). p(2).`` Clingo expands pools after
+unnesting, which would add the equation ``f = FUN`` to both rules, so that
+``p(2)`` would depend on ``f``. Hence, pools with an intensional function in one
+of their entries are expanded before unnesting. Other pools are left to clingo.
+
+As in clingo, a pool in an aggregate element or conditional literal is expanded
+into several elements or literals, and any other pool into several statements.
+"""
+
+from itertools import chain, product
+from typing import Any, Iterable
+
+from clingo_funasp import ast
+
+from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
+from funasp.util.ast import FreshVariableGenerator
+
+_Pooled = ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.TermAbsolute
+
+_Aggregate = (
+    ast.body.BodyAggregate
+    | ast.body.BodySetAggregate
+    | ast.head.HeadAggregate
+    | ast.head.HeadSetAggregate
+)
+
+#: The attributes of a directive in which a pool stands for several directives.
+_DIRECTIVES: dict[Any, tuple[str, ...]] = {
+    ast.statements.StatementEdge: (),
+    ast.statements.StatementExternal: ("atom", "external_type"),
+    ast.statements.StatementHeuristic: ("atom", "weight", "priority", "modifier"),
+    ast.statements.StatementProject: ("atom",),
+    ast.statements.StatementShow: ("term",),
+}
+
+_Simple = ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral
+
+
+class _PoolExpander:
+    """Expand the pools that have an intensional function in one of their entries."""
+
+    def __init__(self, context: RewriteContext) -> None:
+        """Initialize the expander with the intensional functions of the context."""
+        self.library = context.lib.library
+        self.transformer = UnnestFunctionsInLiteralsTransformer(
+            self.library, context.intensional_functions, FreshVariableGenerator()
+        )
+
+    def _is_expandable(self, node: Any) -> bool:
+        """Return whether a node is a pool with an intensional function in an entry."""
+        return (
+            isinstance(node, _Pooled)
+            and len(node.pool) > 1
+            and any(
+                self.transformer.unnest(entry, False) is not None for entry in node.pool
+            )
+        )
+
+    def expand(self, node: Any) -> list[Any]:
+        """
+        Return a copy of the node for each combination of pool entries.
+
+        The path has the index of the entry chosen for each pool, in the order in
+        which a traversal finds the pools. A chosen entry may contain further pools.
+        """
+        result: list[Any] = []
+        path: list[int] = []
+        while True:
+            sizes: list[int] = []
+
+            def choose(child: Any) -> Any:
+                chosen = child
+                if self._is_expandable(child):
+                    if len(sizes) == len(path):
+                        path.append(0)
+                    entry = child.pool[path[len(sizes)]]
+                    sizes.append(len(child.pool))
+                    chosen = child.update(self.library, pool=[entry])
+                new = chosen.transform(self.library, choose)
+                if new is None and chosen is not child:
+                    return chosen
+                return new
+
+            result.append(choose(node) or node)
+            while path and path[-1] + 1 == sizes[len(path) - 1]:
+                path.pop()
+            if not path:
+                return result
+            path[-1] += 1
+
+    def expand_elements(self, node: Any) -> Any:
+        """Expand the elements of an aggregate or optimization statement."""
+        elements = [new for element in node.elements for new in self.expand(element)]
+        return node.update(self.library, elements=elements)
+
+    def expand_part(self, node: Any) -> list[Any]:
+        """Return the replacements of a head or body literal, one for each statement."""
+        if isinstance(node, _Simple):
+            return self.expand(node)
+        if not isinstance(node, _Aggregate):
+            return [node]
+        node = self.expand_elements(node)
+        guards: Iterable[Any] = (node.left, node.right)
+        lefts, rights = (self.expand(g) if g is not None else [g] for g in guards)
+        return [
+            node.update(self.library, left=left, right=right)
+            for left, right in product(lefts, rights)
+        ]
+
+
+def expand_pools(
+    context: RewriteContext, statement: ast.statements.Statement
+) -> list[ast.statements.Statement]:
+    """
+    Expand the pools of a statement that contain intensional functions.
+
+    For example, ``p(f;2) :- q.`` becomes ``p(f) :- q.`` and ``p(2) :- q.``
+    """
+    expander = _PoolExpander(context)
+    if isinstance(statement, ast.statements.StatementOptimize):
+        return [expander.expand_elements(statement)]
+    heads: list[dict[str, Any]]
+    if isinstance(statement, ast.statements.StatementRule):
+        heads = [{"head": head} for head in expander.expand_part(statement.head)]
+    elif isinstance(statement, ast.statements.StatementWeakConstraint):
+        heads = [{"tuple": tuple_} for tuple_ in expander.expand(statement.tuple)]
+    elif isinstance(statement, tuple(_DIRECTIVES)):
+        names = [
+            name
+            for name in _DIRECTIVES[type(statement)]
+            if getattr(statement, name) is not None
+        ]
+        heads = [
+            dict(zip(names, terms))
+            for terms in product(
+                *(expander.expand(getattr(statement, name)) for name in names)
+            )
+        ]
+        if isinstance(statement, ast.statements.StatementEdge):
+            edges = [new for edge in statement.pool for new in expander.expand(edge)]
+            heads = [{"pool": edges}]
+    else:
+        return [statement]
+    # The checks above ensure that the statement has a body.
+    node: Any = statement
+    body: list[list[list[Any]]] = []
+    for literal in node.body:
+        if isinstance(literal, ast.body.BodyConditionalLiteral):
+            body.append([expander.expand(literal)])
+        else:
+            body.append([[new] for new in expander.expand_part(literal)])
+    return [
+        node.update(context.lib.library, **head, body=list(chain(*combination)))
+        for head, *combination in product(heads, *body)
+    ]

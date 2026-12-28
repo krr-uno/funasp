@@ -371,6 +371,36 @@ class TestRewriteStatements(unittest.TestCase):
             intensional_functions={"f/0", "g/1"},
         )
 
+    def test_pools_in_directives(self):
+        """Pools with intensional functions in directives are expanded."""
+        self.assertTransformEqual(
+            """
+            #project q(f;2).
+            #external e(f;2). [(f;true)]
+            #heuristic a(f;3) : b(f;2). [1,true]
+            #edge ((f;2),3;4,5).
+            #external k.
+            """,
+            """
+            #project q(f).
+            #project q(2).
+            #external e(f). [f]
+            #external e(f). [true]
+            #external e(2). [f]
+            #external e(2). [true]
+            #heuristic a(f): b(f). [1,true]
+            #heuristic a(f): b(2). [1,true]
+            #heuristic a(3): b(f). [1,true]
+            #heuristic a(3): b(2). [1,true]
+            #edge (f,3).
+            #edge (2,3).
+            #edge (4,5).
+            #external k.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            """,
+            intensional_functions={"f/0"},
+        )
+
     def test_show_negation(self):
         """Test show statements with negated functional conditions."""
         self.assertTransformEqual(
