@@ -115,4 +115,4 @@ Rewritten function predicates carry a prefix (default **`F`**, set via `--prefix
 
 ## Examples
 
-`examples/*.lp` are funasp encodings (graph coloring, sudoku, hamiltonian, king, blocks, coins, …); `examples/pure_asp/` holds plain-ASP counterparts. They double as manual smoke tests: `funasp examples/<name>.lp` — and `tests/examples.py` pins their expected models.
+`examples/*.lp` are funasp encodings (graph coloring, sudoku, hamiltonian, king, blocks, coins, …); `examples/pure_asp/` holds plain-ASP counterparts. `examples/constraints/` holds the encodings that need clingcon (expected solutions in `tests/test_clingcon.py`). They double as manual smoke tests: `funasp examples/<name>.lp` — and `tests/examples.py` pins their expected models.
