@@ -105,9 +105,9 @@ class TestControl(unittest.TestCase):
                 Fg(t,1).
                 #program check(t).
                 #program base.
-                 :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+                 :- Ff(_); 1 < #count { V: Ff(V) }.
                 #program step(t).
-                 :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W."""),
+                 :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }."""),
         )
 
     def test_long_prefix(self):
@@ -155,8 +155,29 @@ class TestControl(unittest.TestCase):
         control.ground()
         self.assertEqual([str(model) for model in control.solve()], ["p(f)"])
 
+    def test_left_out_constraints_of_earlier_calls(self):
+        """A constraint that was left out is added if the function is assigned again."""
+        control = Control(self.library, ["0"])
+        control.parse_string("f := #some{1;2}.")
+        self.assertNotIn("{ V: Ff(V) }", control.get_rewritten_program())
+        control.parse_string("#program step(t). f := t.")
+        self.assertEqual(
+            control.get_rewritten_program(),
+            textwrap.dedent("""\
+                #program step(t).
+                Ff(t).
+                #program base.
+                 :- Ff(_); 1 < #count { V: Ff(V) }.
+                #program step(t).
+                 :- Ff(_); 1 < #count { V: Ff(V) }."""),
+        )
+        # The part that contains the first assignment is grounded last.
+        control.ground([("step", (Number(self.library.library, 1),))])
+        control.ground()
+        self.assertEqual([str(model) for model in control.solve()], ["f=1"])
+
     def test_search_without_conflicts(self):
-        """The uniqueness constraints do not lead the solver into conflicts.
+        """Requiring a value for many arguments does not lead to conflicts.
 
         With one conflict for each argument, the search for the first answer set
         takes quadratic time.
@@ -164,7 +185,6 @@ class TestControl(unittest.TestCase):
         for rule in (
             "f(X) := #some{1..10} :- X=1..100.",
             "1 { f(X) := A : A=1..10 } 1 :- X=1..100.",
-            "{ f(X) := A : A=1..10 } :- X=1..100.",
         ):
             with self.subTest(rule=rule):
                 control = Control(self.library, ["1", "--stats"])

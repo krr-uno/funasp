@@ -15,7 +15,8 @@ ASP program, mirroring the old FASP-node pipeline:
    run clingo's statement rewriting, and restore the prefixed literals whose
    unpooled arity is not intensional. Constants and the parameters of the
    current program part are protected from clingo's simplifications.
-3. Append the uniqueness constraints to the program parts that assign the functions.
+3. Append the uniqueness constraints to the program parts that assign the functions,
+   unless they follow from the assigning rule.
 """
 
 from functools import partial
@@ -76,7 +77,7 @@ def rewrite_statements(
         for clingo_stmt in stmt.rewritten:
             functions = collect_intensional_function_signatures(context, clingo_stmt)
             context.intensional_functions |= functions
-            parts.add(functions)
+            parts.add(functions, clingo_stmt)
             context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)

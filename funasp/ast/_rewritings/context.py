@@ -1,4 +1,4 @@
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from clingo_funasp.ast import RewriteContext as ClingoRewriteContext
 
@@ -23,6 +23,7 @@ class RewriteContext:
         intensional_functions: set[SymbolSignature] | None = None,
         constants: Iterable[str] = (),
         known_functions: Iterable[SymbolSignature] = (),
+        unconstrained_functions: Mapping[SymbolSignature, str] | None = None,
     ):
         """
         Initialize the RewriteContext instance.
@@ -30,7 +31,9 @@ class RewriteContext:
         ``constants`` are the names of the constants defined outside of the
         statements to rewrite, e.g., with the option ``-c``. ``known_functions``
         are the intensional functions assigned outside of these statements, whose
-        uniqueness constraints have been added there.
+        uniqueness constraints have been added there. The constraints of
+        ``unconstrained_functions``, which map to the program parts assigning them,
+        were left out because they followed from the rules known at that point.
         """
         self.lib = lib
         self.prefix_function = prefix_function
@@ -42,6 +45,10 @@ class RewriteContext:
         #: Functions that need a uniqueness constraint in the rewritten program.
         self.constrained_functions = set(self.intensional_functions)
         self.intensional_functions.update(known_functions)
+        #: Functions assigned outside of the statements to rewrite.
+        self.declared_functions = frozenset(self.intensional_functions)
+        #: Functions without uniqueness constraint and the parts assigning them.
+        self.unconstrained_functions = dict(unconstrained_functions or {})
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
 

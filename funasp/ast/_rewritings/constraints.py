@@ -3,28 +3,19 @@ Generation of uniqueness constraints.
 
 For every intensional function ``f/n`` collected during rewriting, a constraint
 
-    :- Ff(X0,...,Xn-1,W), not #sum{ -1,V : Ff(X0,...,Xn-1,V) } >= -1, #inf <= W.
-
-is appended, enforcing that ``f`` takes at most one value per argument tuple. It
-is equivalent to the more direct
-
     :- Ff(X0,...,Xn-1,_), 1 < #count{ V : Ff(X0,...,Xn-1,V) }.
 
-but written so that clasp does not guess wrongly on it. Clasp may decide on the
-truth of auxiliary atoms and aggregates before deciding on the values:
-
-- Clingo projects ``Ff(X0,...,Xn-1,_)`` to an auxiliary atom, which clasp first
-  guesses to be false. If ``f`` has to be defined, as in ``#some`` assignments,
-  each guess is a conflict whose reason is a fact, so that the search restarts from
-  scratch once per argument tuple. The comparison ``#inf <= W``, which always
-  holds, prevents the projection.
-- Clasp first guesses aggregates to be true. With the ``#count``, this guess says
-  that there are several values and leads to the same conflicts. The ``#sum`` with
-  negative weights stands for "at most one value", which is the right guess.
+is appended, enforcing that ``f`` takes at most one value per argument tuple.
 
 A constraint only takes effect if the program part it belongs to is grounded, and
 then it covers the atoms known at that point. Hence, every program part gets the
 constraints of the functions that it assigns.
+
+A constraint that follows from the rule assigning the function is left out (see
+``single_valued.py``). Besides being redundant, it can make solving much slower: if
+``f`` has to be defined, clasp runs into one conflict for each argument tuple by
+first guessing that the projection ``Ff(X0,...,Xn-1,_)`` is false, and each of these
+conflicts restarts the search from scratch.
 """
 
 from dataclasses import dataclass, field
@@ -32,9 +23,10 @@ from typing import Iterable, Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library, Location, Position
-from clingo_funasp.symbol import Infimum, Number
+from clingo_funasp.symbol import Number
 
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.single_valued import assigns_single_values
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import create_body_literal, create_literal
 
@@ -59,58 +51,49 @@ def _functional_constraint(
         ast.AST: The functional constraint as an AST node.
     """
     location = _location(library)
-    arguments = [
-        ast.terms.TermVariable(library, location, f"X{i}")
-        for i in range(function.arity)
-    ]
-    value = ast.terms.TermVariable(library, location, "W")
-    element_value = ast.terms.TermVariable(library, location, "V")
-    minus_one = ast.terms.TermSymbolic(library, location, Number(library, -1))
-
-    def atom(last: ast.terms.TermVariable) -> ast.terms.TermFunction:
-        return ast.terms.TermFunction(
-            library,
-            location,
-            f"{prefix}{function.name}",
-            [ast.terms.ArgumentTuple(library, [*arguments, last])],
-        )
-
-    at_most_one = ast.body.BodyAggregate(
+    anonymous_variable = ast.terms.TermVariable(library, location, "_")
+    return_variable = ast.terms.TermVariable(library, location, "V")
+    if function.arity == 0:
+        args1 = [anonymous_variable]
+        args2 = [return_variable]
+    else:
+        args1 = [
+            ast.terms.TermVariable(library, location, f"X{i}")
+            for i in range(function.arity)
+        ]
+        args2 = list(args1)
+        args1.append(anonymous_variable)
+        args2.append(return_variable)
+    name = f"{prefix}{function.name}"
+    args1tuple = ast.terms.ArgumentTuple(library, args1)
+    args2tuple = ast.terms.ArgumentTuple(library, args2)
+    lit1 = create_body_literal(
+        library,
+        ast.terms.TermFunction(library, location, name, [args1tuple]),
+    )
+    lit2 = create_literal(
+        library, ast.terms.TermFunction(library, location, name, [args2tuple])
+    )
+    agg = ast.body.BodyAggregate(
         library,
         location,
-        ast.literals.Sign.Single,
-        None,
-        ast.aggregates.AggregateFunction.Sum,
-        [
-            ast.body.BodyAggregateElement(
-                library,
-                location,
-                [minus_one, element_value],
-                [create_literal(library, atom(element_value))],
-            ),
-        ],
-        ast.literals.RightGuard(library, ast.literals.Relation.GreaterEqual, minus_one),
-    )
-    no_projection = ast.body.BodySimpleLiteral(
-        library,
-        ast.literals.LiteralComparison(
+        ast.literals.Sign.NoSign,
+        ast.literals.LeftGuard(
             library,
-            location,
-            ast.literals.Sign.NoSign,
-            ast.terms.TermSymbolic(library, location, Infimum),
-            [ast.literals.RightGuard(library, ast.literals.Relation.LessEqual, value)],
+            ast.terms.TermSymbolic(library, location, Number(library, 1)),
+            ast.literals.Relation.Less,
         ),
+        ast.aggregates.AggregateFunction.Count,
+        [
+            ast.body.BodyAggregateElement(library, location, [return_variable], [lit2]),
+        ],
+        None,
     )
     head = ast.head.HeadSimpleLiteral(
         library,
         ast.literals.LiteralBoolean(library, location, ast.literals.Sign.NoSign, False),
     )
-    body: list[ast.body.BodyLiteral] = [
-        create_body_literal(library, atom(value)),
-        at_most_one,
-        no_projection,
-    ]
-    return ast.statements.StatementRule(library, location, head, body)
+    return ast.statements.StatementRule(library, location, head, [lit1, agg])
 
 
 @dataclass
@@ -134,6 +117,9 @@ class ProgramParts:
         """Start in the ``base`` part."""
         self._current = _Part("base")
         self._parts = {("base", 0): self._current}
+        self._assignments: dict[
+            SymbolSignature, list[tuple[_Part, ast.statements.Statement]]
+        ] = {}
 
     def enter(self, directive: ast.statements.StatementProgram) -> None:
         """Continue with the part that a ``#program`` directive selects."""
@@ -142,9 +128,41 @@ class ProgramParts:
             (name, len(parameters)), _Part(name, parameters)
         )
 
-    def add(self, functions: Iterable[SymbolSignature]) -> None:
-        """Add functions assigned in the current part."""
+    def add(
+        self,
+        functions: Iterable[SymbolSignature],
+        statement: ast.statements.Statement,
+    ) -> None:
+        """Add functions assigned by a statement in the current part."""
         self._current.functions.update(functions)
+        for function in functions:
+            self._assignments.setdefault(function, []).append(
+                (self._current, statement)
+            )
+
+    def _leave_out_redundant(self, context: RewriteContext) -> None:
+        """
+        Leave out the constraints that follow from the rule assigning the function.
+
+        A part with parameters contains one such rule for each of their values, so
+        that its constraints are kept. If a function is assigned again after its
+        constraint was left out of an earlier program, the constraint is added now.
+        """
+        for function, assignments in self._assignments.items():
+            if function in context.unconstrained_functions:
+                name = context.unconstrained_functions.pop(function)
+                part = self._parts.setdefault((name, 0), _Part(name))
+                part.functions.add(function)
+                continue
+            part, statement = assignments[0]
+            if (
+                len(assignments) == 1
+                and not part.parameters
+                and function not in context.declared_functions
+                and assigns_single_values(statement, function)
+            ):
+                part.functions.remove(function)
+                context.unconstrained_functions[function] = part.name
 
     def constraints(self, context: RewriteContext) -> list[ast.statements.Statement]:
         """
@@ -155,9 +173,11 @@ class ProgramParts:
         """
         library = context.lib.library
         result: list[ast.statements.Statement] = []
-        assigned = set().union(*(part.functions for part in self._parts.values()))
         # Functions declared in the context but not assigned belong to ``base``.
-        self._parts[("base", 0)].functions |= context.constrained_functions - assigned
+        self._parts[("base", 0)].functions |= (
+            context.constrained_functions - self._assignments.keys()
+        )
+        self._leave_out_redundant(context)
         current = self._current
         for part in self._parts.values():
             if not part.functions:

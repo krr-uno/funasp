@@ -71,7 +71,7 @@ class TestNegatedConditions(unittest.TestCase):
         rewritten = self.control(program).get_rewritten_program()
         lines = [line.strip() for line in rewritten.splitlines()]
         # Leave out the uniqueness constraints.
-        lines = [line for line in lines if "{ -1,V: F" not in line]
+        lines = [line for line in lines if "{ V: F" not in line]
         self.assertEqual(
             "\n".join(lines), "#program base.\n" + textwrap.dedent(expected).strip()
         )

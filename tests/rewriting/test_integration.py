@@ -74,15 +74,15 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(a,W) :- e(X); W = #sum { Y: d(X,Y) }.
             Ff(X,b,W) :- e(X); W = #sum { Y: d(X,Y) }.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
-            :- Ff(X0,X1,W); not #sum { -1,V: Ff(X0,X1,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }.
             """,
         )
 
     def test_aggregate_assignment_nested_pool(self):
         """Pools nested in the arguments of an aggregate assignment are expanded."""
-        unary = ":- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W."
-        binary = ":- Ff(X0,X1,W); not #sum { -1,V: Ff(X0,X1,V) } >= -1; #inf<=W."
+        unary = ":- Ff(X0,_); 1 < #count { V: Ff(X0,V) }."
+        binary = ":- Ff(X0,X1,_); 1 < #count { V: Ff(X0,X1,V) }."
         cases = {
             "f((1;3)*2) := #sum{ Y : d(Y) }.": f"""
                 Ff(2,W) :- W = #sum {{ Y: d(Y) }}.
@@ -118,7 +118,7 @@ class TestRewriteStatements(unittest.TestCase):
             "f(1) := Y :- g(Y).",
             """
             Ff(1,Y) :- g(Y).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -161,7 +161,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fc(1).
             p(FUN) :- Fc(FUN).
-            :- Fc(W); not #sum { -1,V: Fc(V) } >= -1; #inf<=W.
+            :- Fc(_); 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -177,7 +177,7 @@ class TestRewriteStatements(unittest.TestCase):
             p(FUN) :- Ff(a,FUN).
             p(FUN) :- f(b,c)=FUN.
             p(FUN) :- f(d,e,f)=FUN.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -193,8 +193,8 @@ class TestRewriteStatements(unittest.TestCase):
             Fc(1).
             Fa(b) :- p(FUN); Fc(FUN).
             p(FUN) :- Fc(FUN).
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
-            :- Fc(W); not #sum { -1,V: Fc(V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- Fc(_); 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -204,7 +204,7 @@ class TestRewriteStatements(unittest.TestCase):
             "{king(spain) := felipe}.",
             """
             #count { 0,Fking(spain,felipe): Fking(spain,felipe) }.
-            :- Fking(X0,W); not #sum { -1,V: Fking(X0,V) } >= -1; #inf<=W.
+            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -221,21 +221,18 @@ class TestRewriteStatements(unittest.TestCase):
             "color(X) := #some{r;g;b} :- country(X).",
             """
             #count { 0,Fcolor(X,r): Fcolor(X,r); 0,Fcolor(X,g): Fcolor(X,g); 0,Fcolor(X,b): Fcolor(X,b) } = 1 :- country(X).
-            :- Fcolor(X0,W); not #sum { -1,V: Fcolor(X0,V) } >= -1; #inf<=W.
             """,
         )
         self.assertTransformEqual(
             "a := #some{X : p(X)} :- b.",
             """
             #count { 0,Fa(X): Fa(X): p(X) } = 1 :- #count { X: p(X) } >= 1; b.
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
             """,
         )
         self.assertTransformEqual(
             "a := #some{X,Y : p(X,Y)}.",
             """
             #count { 0,Fa((X,Y)): Fa((X,Y)): p(X,Y) } = 1 :- #count { X,Y: p(X,Y) } >= 1.
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
             """,
         )
 
@@ -246,7 +243,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #count { 0,Ff(a,r): Ff(a,r); 0,Ff(a,g): Ff(a,g) } = 1.
             #count { 0,Ff(b,r): Ff(b,r); 0,Ff(b,g): Ff(b,g) } = 1.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -256,7 +253,7 @@ class TestRewriteStatements(unittest.TestCase):
             "f(X) := #sum{Y: p(Y,Z)} :- b(X,Z).",
             """
             Ff(X,W) :- b(X,Z); W = #sum { Y: p(Y,Z) }.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -270,7 +267,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(X,Y) :- p(X,Y).
             #count { Y: p(X): Ff(X,Y) } :- q(X); r.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -284,8 +281,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(X,Y) :- p(X,Y).
             #count { Y: Fg(X,Y): Ff(X,Y) } :- q(X); r.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
         )
 
@@ -295,7 +292,7 @@ class TestRewriteStatements(unittest.TestCase):
             "#count { 0,ass(king(f(C)),X): king(g(C)) := h(X): person(e(X)); ass(king(f(C)),X): f(X): person(e(X)) } :- country(C).",
             """
             #count { 0,ass(FUN,X): Fking(g(C),h(X)): person(e(X)), Fking(f(C),FUN); ass(FUN2,X): f(X): person(e(X)), Fking(f(C),FUN2) } :- country(C).
-            :- Fking(X0,W); not #sum { -1,V: Fking(X0,V) } >= -1; #inf<=W.
+            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -303,7 +300,7 @@ class TestRewriteStatements(unittest.TestCase):
             "{king(C) := X: person(X)}:- country(C).",
             """
             #count { 0,Fking(C,X): Fking(C,X): person(X) } :- country(C).
-            :- Fking(X0,W); not #sum { -1,V: Fking(X0,V) } >= -1; #inf<=W.
+            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -315,8 +312,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             #count { 0,Ff(FUN,1): Ff(FUN,1): Fa(FUN) }.
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -328,8 +325,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             #count { 0,Ff(FUN,1): Ff(FUN,1): Fa(FUN) } = FUN2 :- Fa(FUN2).
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -339,7 +336,7 @@ class TestRewriteStatements(unittest.TestCase):
             "fibo(X) := Y :- number(X); X>1; fibo(X-1) + fibo(X-2)=Y.",
             """
             Ffibo(X,Y) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
-            :- Ffibo(X0,W); not #sum { -1,V: Ffibo(X0,V) } >= -1; #inf<=W.
+            :- Ffibo(X0,_); 1 < #count { V: Ffibo(X0,V) }.
             """,
         )
 
@@ -349,8 +346,8 @@ class TestRewriteStatements(unittest.TestCase):
             "controller(C3) := C1 :- company(C1), company(C3), #sum{controlsStk(C1,C2,C3), C2} > 50.",
             """
             Fcontroller(C3,C1) :- company(C1); company(C3); #sum { FUN,C2: FcontrolsStk(C1,C2,C3,FUN) } > 50.
-            :- Fcontroller(X0,W); not #sum { -1,V: Fcontroller(X0,V) } >= -1; #inf<=W.
-            :- FcontrolsStk(X0,X1,X2,W); not #sum { -1,V: FcontrolsStk(X0,X1,X2,V) } >= -1; #inf<=W.
+            :- Fcontroller(X0,_); 1 < #count { V: Fcontroller(X0,V) }.
+            :- FcontrolsStk(X0,X1,X2,_); 1 < #count { V: FcontrolsStk(X0,X1,X2,V) }.
             """,
             intensional_functions={"controlsStk/3"},
         )
@@ -365,8 +362,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #show f(X): Ff(X).
             #show g(X,Y): Fg(X,Y).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
             intensional_functions={"f/0", "g/1"},
         )
@@ -396,7 +393,7 @@ class TestRewriteStatements(unittest.TestCase):
             #edge (2,3).
             #edge (4,5).
             #external k.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
             intensional_functions={"f/0"},
         )
@@ -411,8 +408,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #show f(X): dom(X); not Ff(X).
             #show g(X,Y): dom(X,Y); not Fg(X,Y).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
             intensional_functions={"f/0", "g/1"},
         )
@@ -427,7 +424,6 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #show Fcolor/2.
             #count { 0,Fcolor(X,r): Fcolor(X,r); 0,Fcolor(X,g): Fcolor(X,g) } = 1 :- c(X).
-            :- Fcolor(X0,W); not #sum { -1,V: Fcolor(X0,V) } >= -1; #inf<=W.
             """,
         )
 
@@ -445,8 +441,8 @@ class TestRewriteStatements(unittest.TestCase):
             :- p(X); q(X): not Ff(X).
             :- p(X,Y); q(X): Fg(X,Y).
             :- p(X,Y); q(X): not Fg(X,Y).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
             intensional_functions={"f/0", "g/1"},
         )
@@ -461,8 +457,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             :- #sum { X: Ff(X); Y: Ff(Y) } > 0.
             :- #sum { X: Ff(X); Y: p(Z), Ff(Z,Y) } > 0.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/0", "f/1"},
         )
@@ -477,8 +473,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             :- #sum { X: Ff(X); Y: p(Y), not Ff(Y) } > 0.
             :- #sum { X: Ff(X); Y: p(Z,Y), not Ff(Z,Y) } > 0.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/0", "f/1"},
         )
@@ -491,8 +487,8 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             :- #sum { X: Ff(X); Y: p(Y), not Ff(Y,*) } > 0.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/0", "f/1"},
         )
@@ -505,7 +501,7 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             :- #sum { X: Ff(X); 1: not Ff(*) } > 0.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
             intensional_functions={"f/0"},
         )
@@ -516,7 +512,7 @@ class TestRewriteStatements(unittest.TestCase):
             "#minimize{ X : f = X }.",
             """
             :~ Ff(X). [X]
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
             intensional_functions={"f/0"},
         )
@@ -524,7 +520,7 @@ class TestRewriteStatements(unittest.TestCase):
             ":~ p(X); f = X. [X@1]",
             """
             :~ p(X); Ff(X). [X@1]
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
             intensional_functions={"f/0"},
         )
@@ -566,9 +562,9 @@ class TestRewriteStatements(unittest.TestCase):
             female(Y) :- Fmother(_,Y).
             orphan(X) :- person(X); #false: Ffather(X,*); #false: Fmother(X,*).
             Fn_orphan(W) :- W = #count { X: orphan(X) }.
-            :- Ffather(X0,W); not #sum { -1,V: Ffather(X0,V) } >= -1; #inf<=W.
-            :- Fmother(X0,W); not #sum { -1,V: Fmother(X0,V) } >= -1; #inf<=W.
-            :- Fn_orphan(W); not #sum { -1,V: Fn_orphan(V) } >= -1; #inf<=W.
+            :- Ffather(X0,_); 1 < #count { V: Ffather(X0,V) }.
+            :- Fmother(X0,_); 1 < #count { V: Fmother(X0,V) }.
+            :- Fn_orphan(_); 1 < #count { V: Fn_orphan(V) }.
             """,
         )
 
@@ -588,9 +584,9 @@ class TestRewriteStatements(unittest.TestCase):
             #count { 0,Gc(1): Gc(1) }.
             p(FUN) :- Ga(FUN).
             #show Ga/1.
-            :- Ga(W); not #sum { -1,V: Ga(V) } >= -1; #inf<=W.
-            :- Gc(W); not #sum { -1,V: Gc(V) } >= -1; #inf<=W.
-            :- Gf(X0,W); not #sum { -1,V: Gf(X0,V) } >= -1; #inf<=W.
+            :- Ga(_); 1 < #count { V: Ga(V) }.
+            :- Gc(_); 1 < #count { V: Gc(V) }.
+            :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
             """,
             prefix="G",
         )
@@ -615,8 +611,7 @@ class TestRewriteStatements(unittest.TestCase):
             #show color/1.
             #count { X: Gking(C,X): person(X) } :- country(C).
             1 <= #count { X: p(X): q(X) } <= 2.
-            :- Gcolor(X0,W); not #sum { -1,V: Gcolor(X0,V) } >= -1; #inf<=W.
-            :- Gking(X0,W); not #sum { -1,V: Gking(X0,V) } >= -1; #inf<=W.
+            :- Gking(X0,_); 1 < #count { V: Gking(X0,V) }.
             """,
             prefix="G",
         )
@@ -641,7 +636,7 @@ class TestRewriteStatements(unittest.TestCase):
             """,
             """
             Ff(1).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -658,7 +653,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             :- p(X); q(FUN): r(X), Fa(FUN); Fa(*): r(X).
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
             """,
         )
 
@@ -668,8 +663,8 @@ class TestRewriteStatements(unittest.TestCase):
             "r :- p(f(g(X))) : q(X).",
             """
             r :- p(FUN2): q(X), Fg(X,FUN), Ff(FUN,FUN2); Fg(X,*): q(X); Ff(FUN,*): q(X), Fg(X,FUN).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
             intensional_functions={"f/1", "g/1"},
         )
@@ -686,8 +681,8 @@ class TestRewriteStatements(unittest.TestCase):
             r :- Ff(X,1): q(X).
             r :- Ff(X,*): q(X).
             r :- Ff(X,FUN): q(X), Fg(X,FUN); Fg(X,*): q(X).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
-            :- Fg(X0,W); not #sum { -1,V: Fg(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
+            :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
             intensional_functions={"f/1", "g/1"},
         )
@@ -698,7 +693,7 @@ class TestRewriteStatements(unittest.TestCase):
             "r :- p(f(1;2,3)) : q(X).",
             """
             r :- p(FUN): q(X), Gf(1,FUN); p(FUN): q(X), f(2,3)=FUN; Gf(1,*): q(X).
-            :- Gf(X0,W); not #sum { -1,V: Gf(X0,V) } >= -1; #inf<=W.
+            :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
             """,
             intensional_functions={"f/1"},
             prefix="G",
@@ -710,7 +705,7 @@ class TestRewriteStatements(unittest.TestCase):
             "r :- not p(f(X)) : q(X).",
             """
             r :- #false: q(X), Ff(X,FUN), not not p(FUN).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/1"},
         )
@@ -721,7 +716,7 @@ class TestRewriteStatements(unittest.TestCase):
             "r :- f(a) { p(X) } f(b).",
             """
             r :- Ff(a,FUN); Ff(b,FUN2); FUN <= #count { 0,p(X): p(X) } <= FUN2.
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/1"},
         )
@@ -738,7 +733,7 @@ class TestRewriteStatements(unittest.TestCase):
             :~ p(FUN): q(X), Ff(X,FUN); Ff(X,*): q(X). [1]
             :~ Ff(a,FUN); FUN <= #count { 0,p(X): p(X) }. [1]
             :~ 1 <= #sum { X: p(FUN), Ff(X,FUN) }. [1]
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/1"},
         )
@@ -749,7 +744,7 @@ class TestRewriteStatements(unittest.TestCase):
             "p(X) : d(X) | q(g(1)) :- r(f(a)).",
             """
             p(X): d(X); q(g(1)) :- r(FUN); Ff(a,FUN).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
             intensional_functions={"f/1"},
         )
@@ -791,8 +786,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             #count { X: Fking(FUN2,X): p(X,FUN), Fa(FUN), Fa(FUN2) }.
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
-            :- Fking(X0,W); not #sum { -1,V: Fking(X0,V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- Fking(X0,_); 1 < #count { V: Fking(X0,V) }.
             """,
         )
 
@@ -806,8 +801,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             #count { 0,Fc(1): Fc(1): p(FUN), Fa(FUN) }.
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
-            :- Fc(W); not #sum { -1,V: Fc(V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
+            :- Fc(_); 1 < #count { V: Fc(V) }.
             """,
         )
 
@@ -821,7 +816,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             :~ p(X,FUN2); Fa(FUN); Fa(FUN2). [f(FUN),X]
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
             """,
         )
         self.assertTransformEqual(
@@ -832,7 +827,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             :~ q(FUN2); Fa(FUN); Fa(FUN2). [FUN@1]
-            :- Fa(W); not #sum { -1,V: Fa(V) } >= -1; #inf<=W.
+            :- Fa(_); 1 < #count { V: Fa(V) }.
             """,
         )
 
@@ -846,7 +841,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(1,2).
             p(g(FUN)) :- Ff(1,FUN).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
         self.assertTransformEqual(
@@ -857,7 +852,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(1,2).
             p(g(h(FUN))) :- Ff(1,FUN).
-            :- Ff(X0,W); not #sum { -1,V: Ff(X0,V) } >= -1; #inf<=W.
+            :- Ff(X0,_); 1 < #count { V: Ff(X0,V) }.
             """,
         )
 
@@ -871,7 +866,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(1).
             p(X) :- q(X); Ff(X).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -885,7 +880,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ff(1).
             p(X) :- q(X); Ff(FUN); X<FUN.
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -908,7 +903,7 @@ class TestRewriteStatements(unittest.TestCase):
             Ff(1).
             :- q: not AUX1.
             AUX1 :- p(FUN); Ff(FUN).
-            :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+            :- Ff(_); 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -969,7 +964,7 @@ class TestRewriteStatements(unittest.TestCase):
                 f := a + 1.
                 """,
                 """
-                :- Ff(W); not #sum { -1,V: Ff(V) } >= -1; #inf<=W.
+                :- Ff(_); 1 < #count { V: Ff(V) }.
                 """,
             )
             captured_output = out.getvalue().strip()
@@ -998,8 +993,8 @@ class TestRewriteStatements(unittest.TestCase):
             visited(FUN2) :- Fstart(FUN); Fnext(FUN,FUN2).
             visited(FUN) :- visited(X); Fnext(X,FUN).
             :- vertex(X); #false: visited(X).
-            :- Fnext(X0,W); not #sum { -1,V: Fnext(X0,V) } >= -1; #inf<=W.
-            :- Fstart(W); not #sum { -1,V: Fstart(V) } >= -1; #inf<=W.
+            :- Fnext(X0,_); 1 < #count { V: Fnext(X0,V) }.
+            :- Fstart(_); 1 < #count { V: Fstart(V) }.
             """,
             intensional_functions={"start/0", "next/1"},
         )
