@@ -27,6 +27,7 @@ class RewriteContext:
         known_functions: Iterable[SymbolSignature] = (),
         dependents: Mapping[SymbolSignature, Iterable[Dependent]] | None = None,
         show_assignments: bool = False,
+        is_complete: bool = False,
         theories: Iterable[ast.statements.StatementTheory] = (),
         theory: Theory | None = None,
     ):
@@ -39,11 +40,14 @@ class RewriteContext:
         uniqueness constraints have been added there, and ``dependents`` are the
         functions with auxiliary atoms derived from those of the known functions.
         ``show_assignments`` shows functions as assignments instead of prefixed atoms.
+        ``is_complete`` promises that the statements are the whole program, so that no
+        function gets more values later.
         ``theories`` are the theory definitions given outside of the statements, and
         ``theory`` is the solver that rewrites the theory atoms, if any.
         """
         self.lib = lib
         self.show_assignments = show_assignments
+        self.is_complete = is_complete
         self.prefix_function = prefix_function
         self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
         self.ctx.project_anonymous = True

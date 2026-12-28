@@ -142,13 +142,19 @@ def _guarantee_rule(
     )
 
 
-def _guarantee_constraint(
-    context: RewriteContext, function: SymbolSignature, name: str
+def _definedness_constraint(
+    context: RewriteContext,
+    function: SymbolSignature,
+    name: str,
+    is_defined: bool,
 ) -> ast.statements.StatementRule:
     """
-    Generate the constraint ``:- SDF_f(X), not f(X) = _.``
+    Generate ``:- f(X) = _, not MDF_f(X).`` or ``:- SDF_f(X), not f(X) = _.``
 
-    It holds in all answer sets. Clasp uses it to derive that ``f(X)`` is defined.
+    The former is the one for terms that are defined. Given that ``name`` is the
+    respective auxiliary predicate, the constraints hold in all answer sets. Clasp uses
+    them to derive that the body of a rule holds from ``f(X)`` being defined, and that
+    ``f(X)`` is defined from the body.
     """
     library = context.lib.library
     location = _location(library)
@@ -166,9 +172,14 @@ def _guarantee_constraint(
         [ast.terms.ArgumentTuple(library, arguments)],
     )
     anonymous = ast.terms.TermVariable(library, location, "_", anonymous=True)
-    test = make_equation(library, location, term, anonymous).update(
-        library, sign=ast.literals.Sign.Single
-    )
+    test = make_equation(library, location, term, anonymous)
+    literal = create_literal(library, atom)
+    negated = ast.literals.Sign.Single
+    if is_defined:
+        literal = literal.update(library, sign=negated)
+    else:
+        test = test.update(library, sign=negated)
+    pair = [test, literal] if is_defined else [literal, test]
     false = ast.literals.LiteralBoolean(
         library, location, ast.literals.Sign.NoSign, False
     )
@@ -176,7 +187,7 @@ def _guarantee_constraint(
         library,
         location,
         ast.head.HeadSimpleLiteral(library, false),
-        [create_body_literal(library, atom), ast.body.BodySimpleLiteral(library, test)],
+        [ast.body.BodySimpleLiteral(library, item) for item in pair],
     )
 
 
@@ -191,7 +202,9 @@ class _Part:
     projected: set[SymbolSignature] = field(default_factory=set)
     #: The function terms that the rules of the part surely assign.
     guarantees: list[Guarantee] = field(default_factory=list)
-    #: The functions for which these are useful.
+    #: The functions assigned by choices.
+    chosen: set[SymbolSignature] = field(default_factory=set)
+    #: The functions for which the guarantees are useful.
     guaranteed: set[SymbolSignature] = field(default_factory=set)
     #: The statements saying that these terms are defined.
     guarantee_statements: list[Statement] = field(default_factory=list)
@@ -300,6 +313,10 @@ class ProgramParts:
         """Record that a rule of the current part surely assigns a function."""
         self._current.guarantees.append(guarantee)
 
+    def add_chosen(self, function: SymbolSignature) -> None:
+        """Record that a choice in the current part assigns a function."""
+        self._current.chosen.add(function)
+
     def select_guarantees(self) -> None:
         """
         Keep the guarantees that hold and help clasp.
@@ -325,12 +342,32 @@ class ProgramParts:
             ]
             part.guaranteed = useful
 
+    def _bounded(self, part: _Part) -> set[SymbolSignature]:
+        """
+        Return the functions that are only defined where ``MDF_f`` of the part holds.
+
+        This requires that all rules for the function are known and belong to a part that
+        is only grounded once. Only functions whose values depend on a choice are
+        returned, since clasp does not have to guess the others.
+        """
+        if not self._context.is_complete or part.parameters:
+            return set()
+        chosen = part.chosen | {
+            dependent.function for dependent in self._dependents(part.chosen)
+        }
+        return {
+            function
+            for function in chosen - self._context.declared_functions
+            if self._assigning[function] == [part]
+        }
+
     def enter_final(self) -> None:
         """Select the functions with projected tests in the current part."""
-        self._context.projected_functions = {
+        part = self._current
+        self._context.projected_functions = self._bounded(part) | {
             function
-            for function in self._current.guaranteed - self._context.declared_functions
-            if self._assigning[function] == [self._current]
+            for function in part.guaranteed - self._context.declared_functions
+            if self._assigning[function] == [part]
         }
 
     def add_guarantees(self, rewrite: Callable[[Statement], None]) -> None:
@@ -366,8 +403,14 @@ class ProgramParts:
                 if guarantee.function in needed
             ]
             rules.extend(
-                _guarantee_constraint(context, function, names[function])
+                _definedness_constraint(context, function, names[function], False)
                 for function in sorted(constrained)
+            )
+            rules.extend(
+                _definedness_constraint(
+                    context, function, part.functions[function], True
+                )
+                for function in sorted(self._bounded(part) & tested)
             )
             for rule in rules:
                 statement = Statement(context.lib.library, rule)

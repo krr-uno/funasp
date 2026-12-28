@@ -52,7 +52,12 @@ consists of such terms::
     :- SDF_f(X), not Ff(X,_).
 
 The constraint holds in all answer sets. It makes clasp derive that ``f(X)`` is defined
-instead of guessing it.
+instead of guessing it. Conversely, if ``f(X)`` has to be defined, clasp derives that one of
+the rules for it applies from the constraint::
+
+    :- Ff(X,_), not MDF_f(X).
+
+It is only added if the program is complete, since rules added later may define ``f(X)``.
 """
 
 from collections.abc import Iterable, Sequence
@@ -99,6 +104,9 @@ class MaybeDefinedPredicates(Protocol):
 
     def add_guarantee(self, guarantee: "Guarantee") -> None:
         """Record that a rule of the current part surely assigns a function."""
+
+    def add_chosen(self, function: SymbolSignature) -> None:
+        """Record that a choice in the current part assigns a function."""
 
 
 @dataclass
@@ -551,6 +559,8 @@ def derive_assigned_terms(
     body_variables: set[str] = set().union(*map(collect_variables, statement.body))
     added: set[str] = set()
     for signature, (*arguments, value), condition in _assignments(statement.head):
+        if not isinstance(statement.head, ast.head.HeadSimpleLiteral):
+            parts.add_chosen(signature)
         variables: set[str] = set().union(*map(collect_variables, arguments))
         literals: list[ast.body.BodyLiteral] = []
         if not variables - {"_"} <= not_local:

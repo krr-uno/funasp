@@ -34,6 +34,7 @@ class Control:
         *,
         show_assignments: bool = False,
         clingcon: Theory | None = None,
+        is_complete: bool = False,
     ):
         """
         Initialize the Control instance.
@@ -44,6 +45,10 @@ class Control:
 
         ``clingcon`` is the theory object to use for constraints of clingcon. By
         default, it is created when a program with such constraints is parsed.
+
+        ``is_complete`` promises that the whole program is parsed in one call and that
+        parts without parameters are grounded at most once. The program then gets
+        additional constraints that speed up the search.
         """
         self.library = library
         self.clingo_control = clingo_control or clingo_funasp.control.Control(
@@ -51,6 +56,7 @@ class Control:
         )
         self.prefix = prefix
         self._show_assignments = show_assignments
+        self._is_complete = is_complete
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
         self._dependents: dict[SymbolSignature, set[Dependent]] = {}
@@ -90,6 +96,7 @@ class Control:
             known_functions=self._functions,
             dependents=self._dependents,
             show_assignments=self._show_assignments,
+            is_complete=self._is_complete,
             theories=self._theories,
             theory=self._theory,
         )

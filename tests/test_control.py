@@ -266,13 +266,17 @@ class TestControl(unittest.TestCase):
             "f(X) := #some{1..10} :- X=1..100. p(X) :- f(X)=_.",
             "f(X) := #some{1..10} :- X=1..100. p(X) :- X=1..100, not f(X)=_.",
             f"{choice} = 1 :- X=1..100. h(X) := (f(X),a). p(X) :- h(X)=_.",
+            "{ b(1..100) }. f(X) := #some{1..10} :- b(X). p(X) :- f(X)=_. "
+            ":- X=1..100, not p(X).",
+            "{ b(1..100) }. { f(X) := 1..10 } :- b(X). h(X) := f(X)+1. "
+            "p(X) :- h(X)=_. :- X=1..100, not p(X).",
             "f(X) := #some{1..10} :- X=1..100. h(X) := f(X). h(X) := k(X). k(X) := h(X).",
             "f(X) := #some{1..10} :- X=1..100. h(X) := Y :- f(X)=Y, Y>0.",
             "f(X) := #some{1..10} :- q(X). h(X) := Y :- q(X), f(X)=Y. q(1..100).",
             "{ q(1..100) }. f(X) := #some{1..10} :- q(X). f(X) := 0 :- X=1..100, not q(X).",
         ):
             with self.subTest(program):
-                control = Control(self.library, ["1", "--stats"])
+                control = Control(self.library, ["1", "--stats"], is_complete=True)
                 control.parse_string(program)
                 control.ground()
                 self.assertEqual(len(list(control.solve())), 1)

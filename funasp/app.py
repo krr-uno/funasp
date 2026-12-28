@@ -68,6 +68,7 @@ class FaspApp(App):
             prefix,
             clingo_control,
             show_assignments=clingo_control.mode != ClingoControlMode.Rewrite,
+            is_complete=True,
             clingcon=self._clingcon,
         )
         try:

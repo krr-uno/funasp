@@ -197,9 +197,10 @@ class TestAssignedTerms(unittest.TestCase):
                     found = True
                 self.assertTrue(found)
 
-    def rewrite(self, program: str) -> list[str]:
+    def rewrite(self, program: str, *, is_complete: bool = False) -> list[str]:
         """Return the lines of the rewritten program."""
-        control = Control(Library(logger=lambda _, message: None))
+        library = Library(logger=lambda _, message: None)
+        control = Control(library, is_complete=is_complete)
         control.parse_string(program)
         return [line.strip() for line in control.get_rewritten_program().splitlines()]
 
@@ -240,6 +241,29 @@ class TestAssignedTerms(unittest.TestCase):
                 ":- SDF_h_step(X0,t); not Fh(X0,*).",
             ],
         )
+
+    def test_defined_only_by_rules(self):
+        """For complete programs, defined functions are bounded by the rules for them."""
+        choice = "{ f(X) := 1..2 } :- q(X). "
+        test = "p(X) :- f(X) = _. "
+        bound = ":- Ff(X0,*); not MDF_f(X0)."
+        cases = {
+            choice + test: [bound],
+            "f(X) := #some{1..2} :- q(X). " + test: [bound],
+            choice: [],
+            "f(X) := 1 :- q(X). " + test: [],
+            choice
+            + "h(X) := f(X)+1. p(X) :- h(X) = _.": [":- Fh(X0,*); not MDF_h(X0)."],
+            f"{choice} {test} #program end. f(3) := 3.": [],
+            f"#program step(t). {choice} {test}": [],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                lines = self.rewrite(program, is_complete=True)
+                bounds = [line for line in lines if "not MDF" in line]
+                self.assertEqual(bounds, expected)
+                lines = self.rewrite(program)
+                self.assertFalse(any("not MDF" in line for line in lines))
 
     def test_choices_of_a_value(self):
         """Only choices that surely assign one function term lead to constraints."""
