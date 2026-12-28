@@ -69,24 +69,28 @@ def rewrite_statements(
     new_statements: list[Statement] = []
     parts = ProgramParts(context)
     for stmt in statements:
+        if isinstance(stmt.original, ast.statements.StatementProgram):
+            parts.enter(stmt.original)
         stmt.rewrite(partial(rewrite_some_assignments, context))
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))
         stmt.rewrite(partial(rewrite_negated_body_literals, context))
         for clingo_stmt in stmt.rewritten:
             functions = collect_intensional_function_signatures(context, clingo_stmt)
             context.intensional_functions |= functions
+            parts.assign(functions)
             context.constrained_functions |= functions
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
         new_statements.append(stmt)
     context.set_program_parameters(())
+    parts.restart()
     for stmt in new_statements:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
             parts.enter(stmt.original)
         stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
-        stmt.rewrite(partial(derive_assigned_terms, context, parts.auxiliary_name))
+        stmt.rewrite(partial(derive_assigned_terms, context, parts))
         stmt.rewrite(partial(unnest_statement, context))
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))

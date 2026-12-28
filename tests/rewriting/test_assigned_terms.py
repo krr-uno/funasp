@@ -12,14 +12,14 @@ CASES = {
         "f(X) := 1 :- q(X).",
         """
         Ff(X,1) :- q(X).
-        AUX1(X) :- q(X).
+        DF_f(X) :- q(X).
         """,
     ),
     "some with constants": (
         "f(X) := #some{ 1;2 } :- q(X).",
         """
         #count { 0,Ff(X,1): Ff(X,1); 0,Ff(X,2): Ff(X,2) } = 1 :- q(X).
-        AUX1(X) :- q(X).
+        DF_f(X) :- q(X).
         """,
     ),
     "several literals": (
@@ -27,36 +27,57 @@ CASES = {
         """
         AUX1(X,Y) :- q(X); r(X,Y); Y>1.
         Ff(X,Y) :- AUX1(X,Y).
-        AUX2(X) :- AUX1(X,Y).
+        DF_f(X) :- AUX1(X,Y).
         """,
     ),
     "equal arguments": (
         "{ f(X) := 1; f(X) := 2; f(Y) := 3 } :- r(X,Y).",
         """
         #count { 0,Ff(X,1): Ff(X,1); 0,Ff(X,2): Ff(X,2); 0,Ff(Y,3): Ff(Y,3) } :- r(X,Y).
-        AUX1(X) :- r(X,Y).
-        AUX1(Y) :- r(X,Y).
+        DF_f(X) :- r(X,Y).
+        DF_f(Y) :- r(X,Y).
         """,
     ),
     "local arguments": (
         "{ f(X) := Y : r(X,Y) } :- 1 <= #count{ X : q(X) }.",
         """
         #count { 0,Ff(X,Y): Ff(X,Y): r(X,Y) } :- 1 <= #count { X: q(X) }.
-        AUX1(X2) :- r(X2,*); 1 <= #count { X: q(X) }.
+        DF_f(X2) :- r(X2,*); 1 <= #count { X: q(X) }.
         """,
     ),
     "value binds an argument": (
         "f(X) := g(X).",
         """
         Ff(X,FUN) :- Fg(X,FUN).
-        AUX1(X) :- Fg(X,_).
+        DF_f(X) :- DF_g_end(X).
+        """,
+    ),
+    "arithmetic over functions in the value": (
+        "f(X,Y) := g(X+1)+g(Y).",
+        """
+        Ff(X,Y,FUN+FUN2) :- Fg(1*X+1,FUN); Fg(Y,FUN2).
+        DF_f(X,Y) :- DF_g_end(1*X+1); DF_g_end(Y).
+        """,
+    ),
+    "several values": (
+        "f(X) := g(X)+(1..2) :- X < 0.",
+        """
+        Ff(X,FUN+__A_0) :- Fg(X,FUN); __A_0=1..2; X<0.
+        DF_f(X) :- Fg(X,FUN); __A_1=1..2; _=FUN+__A_1; X<0.
+        """,
+    ),
+    "recursive function": (
+        "f(X+1) := f(X)+1 :- f(X) < 5.",
+        """
+        Ff(1*X+1,1*FUN+1) :- Ff(X,FUN); Ff(X,FUN2); FUN2<5.
+        DF_f(1*X+1) :- Ff(X,FUN); FUN<5.
         """,
     ),
     "value does not bind an argument": (
         "f(X) := g(X) :- q(X).",
         """
         Ff(X,FUN) :- q(X); Fg(X,FUN).
-        AUX1(X) :- q(X).
+        DF_f(X) :- q(X).
         """,
     ),
     "argument bound by an equation": (
@@ -64,14 +85,14 @@ CASES = {
         """
         AUX1(1*Y+1) :- Y=1..2.
         Ff(X,FUN) :- AUX1(X); Fg(X,FUN).
-        AUX2(X) :- AUX1(X).
+        DF_f(X) :- AUX1(X).
         """,
     ),
     "value binds a variable of the body": (
         "f(X) := g(Y) :- q(X), not q(Y).",
         """
         Ff(X,FUN) :- q(X); Fg(Y,FUN); #false: q(Y).
-        AUX1(X) :- Fg(Y,*); q(X); #false: q(Y).
+        DF_f(X) :- DF_g_end(Y); q(X); #false: q(Y).
         """,
     ),
     "body with an assigned variable": (
@@ -79,7 +100,7 @@ CASES = {
         """
         AUX1(N,X) :- q(X); N = #sum { Y: r(X,Y) }.
         Ff(X,N) :- AUX1(N,X).
-        AUX2(X) :- AUX1(N,X).
+        DF_f(X) :- AUX1(N,X).
         """,
     ),
 }

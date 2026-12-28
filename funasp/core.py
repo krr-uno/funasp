@@ -26,9 +26,25 @@ _PREFIXES = {
 }
 
 
-def is_auxiliary_name(name: str) -> bool:
-    """Return whether a predicate name was generated for an auxiliary predicate."""
-    return name.startswith(AUXILIARY_PREFIX) and name[len(AUXILIARY_PREFIX) :].isdigit()
+def definedness_name(function: str, prefix: str) -> str:
+    """
+    Return the name of the auxiliary predicate for the defined terms of a function.
+
+    It is ``DF_f`` for a function ``f`` and the prefix ``F``. It differs from the names
+    of all prefixed functions, since ``D`` cannot start the name of a function.
+    """
+    return f"D{prefix}_{function}"
+
+
+def is_auxiliary_name(name: str, prefix: str) -> bool:
+    """
+    Return whether a predicate name was generated for an auxiliary predicate.
+
+    The ``prefix`` is the one of function predicates.
+    """
+    return name.startswith(definedness_name("", prefix)) or (
+        name.startswith(AUXILIARY_PREFIX) and name[len(AUXILIARY_PREFIX) :].isdigit()
+    )
 
 
 def format_message(message: Message) -> str:
@@ -84,6 +100,7 @@ class Library:
         self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
+        self._definedness_names: set[tuple[str, int]] = set()
 
     def fresh_auxiliary_name(self) -> str:
         """
@@ -94,6 +111,25 @@ class Library:
         """
         self._auxiliary_count += 1
         return f"{AUXILIARY_PREFIX}{self._auxiliary_count}"
+
+    def fresh_definedness_name(
+        self, function: str, arity: int, prefix: str, part: str = "base"
+    ) -> str:
+        """
+        Return a new name for the predicate of the defined terms of a function.
+
+        The name contains those of the function and of its program part, unless this is
+        ``base``. A number follows if a predicate with this name and ``arity`` exists.
+        """
+        base = definedness_name(function, prefix)
+        if part != "base":
+            base = f"{base}_{part}"
+        name, count = base, 1
+        while (name, arity) in self._definedness_names:
+            count += 1
+            name = f"{base}_{count}"
+        self._definedness_names.add((name, arity))
+        return name
 
     def processing_statement(self, statement: str) -> None:
         """Set the currently processing statement for more informative logging."""

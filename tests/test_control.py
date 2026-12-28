@@ -101,15 +101,15 @@ class TestControl(unittest.TestCase):
             textwrap.dedent("""\
                 #program base.
                 Ff(1).
-                AUX1.
+                DF_f.
                 #program step(t).
                 Fg(t,1).
-                AUX2(t,t).
+                DF_g_step(t,t).
                 #program check(t).
                 #program base.
-                 :- AUX1; 1 < #count { V: Ff(V) }.
+                 :- DF_f; 1 < #count { V: Ff(V) }.
                 #program step(t).
-                 :- AUX2(X0,t); 1 < #count { V: Fg(X0,V) }."""),
+                 :- DF_g_step(X0,t); 1 < #count { V: Fg(X0,V) }."""),
         )
 
     def test_long_prefix(self):
@@ -170,6 +170,57 @@ class TestControl(unittest.TestCase):
             control.ground([("step", (Number(self.library.library, step),))])
             self.assertEqual(len(list(control.solve())), number)
 
+    def test_function_of_reassigned_function(self):
+        """Values are unique if they stem from a function that is assigned again."""
+        for first, second in (
+            ("g(X) := f(X).", ""),
+            ("g(X) := f(X). h(X) := g(X).", ""),
+            ("", "g(X) := f(X)."),
+            ("g(X) := f(X).", "g(X) := f(X)+1."),
+        ):
+            with self.subTest(first=first, second=second):
+                control = Control(self.library, ["0"])
+                control.parse_string(f"f(1) := 1. {first}")
+                control.parse_string(f"{{ f(2) := 1..2 }}. {{ g(2) := 5 }}. {second}")
+                control.ground()
+                models = [
+                    sorted(map(str, model.function_symbols(atoms=True)))
+                    for model in control.solve()
+                ]
+                for model in models:
+                    terms = [symbol.split("=")[0] for symbol in model]
+                    self.assertEqual(len(terms), len(set(terms)))
+                # The value of ``f(2)`` excludes the other one of ``g(2)``. The last
+                # program assigns two values to ``g(1)``.
+                self.assertEqual(len(models), 0 if first and second else 4)
+
+    def test_names_of_auxiliary_predicates(self):
+        """The names contain the function and the part, and are unique."""
+        control = Control(self.library)
+        control.parse_string(
+            "f := 1. f(1) := 1. f_step(1,2) := 3. #program step(t). f(t) := 1."
+        )
+        rewritten = control.get_rewritten_program().splitlines()
+        for atom in ("DF_f.", "DF_f(1).", "DF_f_step(1,2).", "DF_f_step_2(t,t)."):
+            with self.subTest(atom):
+                self.assertIn(atom, rewritten)
+        control.parse_string("f(2) := 2.")
+        self.assertIn("DF_f_2(2).", control.get_rewritten_program().splitlines())
+
+    def test_auxiliary_atoms_are_hidden(self):
+        """Models do not contain auxiliary atoms, whatever the prefix is."""
+        for prefix in ("F", "D", "DD", "A", "DF"):
+            with self.subTest(prefix):
+                control = Control(Library(), prefix=prefix)
+                control.parse_string(
+                    "f(1) := 1. p(1..2). q. g(X) := 2 :- p(X), q. h(X) := g(X)."
+                )
+                control.ground()
+                self.assertEqual(
+                    [str(model) for model in control.solve()],
+                    ["p(1) p(2) q\nf(1)=1 g(1)=2 g(2)=2 h(1)=2 h(2)=2"],
+                )
+
     def test_search_without_conflicts(self):
         """Requiring a value for many arguments does not lead to conflicts.
 
@@ -184,6 +235,8 @@ class TestControl(unittest.TestCase):
             f"1 {choice} 1 :- X=1..100.",
             f"{choice} :- X=1..100. :- X=1..100, not f(X)=_.",
             "f(X) := #some{1..10} :- X=1..100. g(X) := f(X) :- X=1..100.",
+            "f(X) := #some{1..10} :- X=1..100. g(X) := f(X). h(X) := g(X)+1.",
+            "f(X) := #some{1..10} :- X=1..100. #program base. g(X,Y) := (f(X),f(Y)) :- X=Y.",
             "{ q(1..100) }. f(X) := #some{1..10} :- q(X). f(X) := 0 :- X=1..100, not q(X).",
         ):
             with self.subTest(program):

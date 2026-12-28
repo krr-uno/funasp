@@ -13,23 +13,22 @@ atom for its arguments from its body::
     f(X) := #some{ V : p(X,V) } :- q(X).
 
     { Ff(X,V) : p(X,V) } = 1 :- #count{ V : p(X,V) } >= 1, q(X).
-    AUXi(X) :- #count{ V : p(X,V) } >= 1, q(X).
-    :- AUXi(X), 1 < #count{ V : Ff(X,V) }.
+    DF_f(X) :- #count{ V : p(X,V) } >= 1, q(X).
+    :- DF_f(X), 1 < #count{ V : Ff(X,V) }.
 
 If the body is a fact, so is the auxiliary atom, and there is nothing to guess.
 
 A body with several literals is grounded only once by giving it an atom of its own,
 from which both rules are derived::
 
-    AUXj(X) :- q(X,Y), r(Y).
-    { Ff(X,V) : p(X,V) } = 1 :- AUXj(X).
-    AUXi(X) :- AUXj(X).
+    AUXi(X) :- q(X,Y), r(Y).
+    { Ff(X,V) : p(X,V) } = 1 :- AUXi(X).
+    DF_f(X) :- AUXi(X).
 
 This is not possible if the body does not bind its variables, like ``X`` in
 ``f(X) := g(X) :- X > 1, r(1).``
 
-The auxiliary atom says that the rule *may* assign ``f(X)``: a choice may select no
-value. That is enough, since the constraint counts the actual values. It must hold
+``DF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is enough, since the constraint counts the actual values. It must hold
 whenever the rule does assign ``f(X)``, however. Hence, no literal is added that the
 rule does not imply:
 
@@ -37,12 +36,12 @@ rule does not imply:
   the element is added. Its local variables are renamed if they also occur in the body,
   where they may be local to an aggregate.
 - If a function in the assigned value has to bind variables of the arguments or the
-  body, as in ``f(X) := g(X).``, the literal ``g(X) = _`` is added. It is not added to rules like
-  ``f(X) := g(X) :- q(X).``, where clasp would have to guess whether it holds.
+  body, as in ``f(X) := g(X).``, ``DF_g(X)`` is added. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
+  to guess whether it holds.
 """
 
-from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from collections.abc import Iterable, Sequence
+from typing import Any, Protocol
 
 from clingo_funasp import ast, symbol
 
@@ -59,9 +58,23 @@ from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
+    create_body_literal,
     create_literal,
+    has_several_values,
     make_equation,
 )
+
+
+class DefinednessPredicates(Protocol):
+    """The auxiliary predicates of the functions assigned in the program parts."""
+
+    def definedness_name(self, function: SymbolSignature) -> str:
+        """Return the auxiliary predicate for a function assigned in the current part."""
+
+    def derive_from(
+        self, function: SymbolSignature, others: Sequence[SymbolSignature]
+    ) -> list[str] | None:
+        """Return the predicates from which the one of the function can be derived."""
 
 
 def parameter_terms(
@@ -75,12 +88,15 @@ def parameter_terms(
     ]
 
 
-def _has_intensional_function(context: RewriteContext, node: AST) -> bool:
-    """Return whether an intensional function with arguments occurs in the node."""
-    found = False
+def _intensional_functions(
+    context: RewriteContext, value: AST
+) -> list[ast.terms.TermFunction]:
+    """
+    Return the outermost terms over intensional functions with arguments in a value.
+    """
+    result: list[ast.terms.TermFunction] = []
 
     def visit(node: AST) -> None:
-        nonlocal found
         if isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
             return
         if isinstance(node, ast.terms.TermFunction) and any(
@@ -88,12 +104,44 @@ def _has_intensional_function(context: RewriteContext, node: AST) -> bool:
             in context.intensional_functions
             for entry in node.pool
         ):
-            found = True
+            result.append(node)
             return
         node.visit(visit)
 
-    visit(node)
-    return found
+    visit(value)
+    return result
+
+
+def _definedness_literals(
+    context: RewriteContext,
+    parts: DefinednessPredicates,
+    function: SymbolSignature,
+    value: Any,
+    terms: Sequence[ast.terms.TermFunction],
+) -> list[ast.body.BodyLiteral]:
+    """
+    Return literals that hold if the value assigned to a function is defined.
+
+    The terms are those over intensional functions in the value.
+    """
+    library = context.lib.library
+    location = value.location
+    names = None
+    if not has_several_values(value):
+        signatures = [
+            SymbolSignature(term.name, len(term.pool[0].arguments)) for term in terms
+        ]
+        names = parts.derive_from(function, signatures)
+    if names is None:
+        anonymous = ast.terms.TermVariable(library, location, "_")
+        equation = make_equation(library, location, value, anonymous)
+        return [ast.body.BodySimpleLiteral(library, equation)]
+    return [
+        create_body_literal(
+            library, ast.terms.TermFunction(library, term.location, name, term.pool)
+        )
+        for name, term in zip(names, terms)
+    ]
 
 
 def _bound_variables(
@@ -227,14 +275,14 @@ def _share_body(
 
 def derive_assigned_terms(
     context: RewriteContext,
-    auxiliary_name: Callable[[SymbolSignature], str],
+    parts: DefinednessPredicates,
     statement: ast.statements.Statement,
 ) -> list[ast.statements.Statement]:
     """
     Add rules that derive the function terms that a rule may assign.
 
-    The function ``auxiliary_name`` returns the name of the auxiliary predicate for the
-    terms over a function. The arguments of its atoms are those of the function,
+    The auxiliary predicates are managed by ``parts``. The arguments of their atoms are
+    those of the function,
     followed by the parameters of the current program part.
     """
     if not isinstance(statement, ast.statements.StatementRule) or not any(
@@ -259,13 +307,16 @@ def derive_assigned_terms(
                 ast.body.BodySimpleLiteral(library, literal) for literal in condition
             )
         required = variables | global_body_variables
-        if _has_intensional_function(
-            context, value
-        ) and not required <= _bound_variables(context, [*statement.body, *literals]):
-            anonymous = ast.terms.TermVariable(library, location, "_")
-            equation = make_equation(library, location, value, anonymous)
-            literals.append(ast.body.BodySimpleLiteral(library, equation))
-        atom = _auxiliary_atom(context, location, auxiliary_name(signature), arguments)
+        terms = _intensional_functions(context, value)
+        if terms and not required <= _bound_variables(
+            context, [*statement.body, *literals]
+        ):
+            literals.extend(
+                _definedness_literals(context, parts, signature, value, terms)
+            )
+        atom = _auxiliary_atom(
+            context, location, parts.definedness_name(signature), arguments
+        )
         generator = FreshVariableGenerator(set(all_variables))
         names = {
             name: generator.fresh_variable(library, location, name).name

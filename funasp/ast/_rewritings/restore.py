@@ -38,7 +38,7 @@ def _restore_literal(
         return None  # pragma: no cover
 
     prefix = context.prefix_function
-    if not prefixed_name.startswith(prefix) or is_auxiliary_name(prefixed_name):
+    if not prefixed_name.startswith(prefix) or is_auxiliary_name(prefixed_name, prefix):
         return None
 
     base_name, arguments = function_arguments_ast(context.lib.library, atom)

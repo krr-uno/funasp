@@ -14,7 +14,7 @@ from funasp.ast import (
     parse_string,
     rewrite_statements,
 )
-from funasp.ast._rewritings.types import SymbolSignature
+from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.core import Library
 from funasp.solve import Model
 
@@ -36,6 +36,7 @@ class Control:
         self.prefix = prefix
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
+        self._dependents: dict[SymbolSignature, set[Dependent]] = {}
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
 
     def _join(self, statements: Sequence[Statement]) -> None:
@@ -45,6 +46,7 @@ class Control:
             self.prefix,
             constants=self.clingo_control.const_map,
             known_functions=self._functions,
+            dependents=self._dependents,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -56,6 +58,7 @@ class Control:
             str(s) for wrapper in rewritten for s in wrapper.rewritten
         )
         self._functions = rewrite_ctx.intensional_functions
+        self._dependents = rewrite_ctx.dependents
 
     def parse_files(self, files: Sequence[str]) -> None:
         """
