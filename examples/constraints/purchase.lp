@@ -15,8 +15,7 @@ capacity(large)  := 50.    price(large)  := 11.
 &dom { 0..n } = buy(M) :- machine(M).
 &sum { capacity(M)*buy(M) : machine(M) } >= n.
 
-% Levels with higher priorities are optimized first.
-&minimize { price(M)*buy(M)@2 : machine(M) }.
-&minimize { buy(M)@1 : machine(M) }.
+% The factor is larger than any number of machines, so the price comes first.
+&minimize { 1000*price(M)*buy(M) + buy(M) : machine(M) }.
 
 #show.

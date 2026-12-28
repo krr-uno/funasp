@@ -26,7 +26,7 @@ EXAMPLES = {
     "flowshop_disjoint.lp": (None, "end=16"),
     "knapsack.lp": (None, "total=13"),
     "n_queens.lp": (92, "row(8)="),
-    "priorities.lp": (None, "buy(large)=0 buy(medium)=2 buy(small)=1"),
+    "purchase.lp": (None, "buy(large)=0 buy(medium)=2 buy(small)=1"),
     "scheduling.lp": (None, "end=6"),
     "send_more_money.lp": (1, "d=7 e=5 m=1 n=6 o=0 r=8 s=9 y=2"),
 }
