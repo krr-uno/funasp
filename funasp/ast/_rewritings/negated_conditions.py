@@ -28,6 +28,11 @@ Clingo also drops the instances of ``p(X+1) : q(X)`` where ``X+1`` is undefined.
 Hence, ``AUXi(X) : q(X)`` is added to the body, with the auxiliary rule
 ``AUXi(X) :- X+1 = _, q(X).``
 
+Negated aggregates are lifted as well if a function occurs in their bounds:
+``not #count{...} = f(X)`` becomes ``not AUXi(X)`` with the rule
+``AUXi(X) :- #count{...} = f(X).`` Unnesting the bound in place would require
+``f(X)`` to be defined, but the literal holds if it is not.
+
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
 variables. To get the result of the abbreviated aggregate:
@@ -46,7 +51,7 @@ the replaced literal only matters where these literals hold.
 """
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Sequence, TypeIs
 
 from clingo_funasp import ast, symbol
 from clingo_funasp.core import Library
@@ -211,6 +216,32 @@ def _assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
     }
 
 
+def _global_variables(statement: ast.statements.Statement) -> set[str]:
+    """Return the variables that are not local to an aggregate or conditional literal."""
+    nodes: list[Any] = []
+    literals: list[Any] = []
+    # Besides the literals, this includes the tuple of a weak constraint.
+    statement.visit(literals.append)
+    for literal in literals:
+        if isinstance(
+            literal,
+            ast.body.BodyAggregate
+            | ast.body.BodySetAggregate
+            | ast.head.HeadAggregate
+            | ast.head.HeadSetAggregate,
+        ):
+            nodes.extend(guard for guard in (literal.left, literal.right) if guard)
+        elif isinstance(literal, ast.head.HeadDisjunction):
+            nodes.extend(
+                element
+                for element in literal.elements
+                if not isinstance(element, ast.head.HeadConditionalLiteral)
+            )
+        elif not isinstance(literal, ast.body.BodyConditionalLiteral):
+            nodes.append(literal)
+    return _variables(nodes)
+
+
 @dataclass
 class _ConditionLifter:
     """Lift the negated condition literals of one statement."""
@@ -349,8 +380,48 @@ class _ConditionLifter:
         self.auxiliary.append(self.rewrite_statement(rule))
         return atom
 
+    def _is_negated_aggregate(
+        self, literal: ast.body.BodyLiteral
+    ) -> TypeIs[ast.body.BodyAggregate | ast.body.BodySetAggregate]:
+        """Return whether the literal is a negated aggregate with a function in its bounds."""
+        if (
+            not isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
+            or literal.sign == ast.literals.Sign.NoSign
+        ):
+            return False
+        transformer = UnnestFunctionsInLiteralsTransformer(
+            self.library, self.context.intensional_functions, FreshVariableGenerator()
+        )
+        return any(
+            transformer.unnest(guard, outer=False) is not None
+            for guard in (literal.left, literal.right)
+            if guard is not None
+        )
+
+    def _lift_aggregate(
+        self,
+        literal: ast.body.BodyAggregate | ast.body.BodySetAggregate,
+        body: _Body,
+        global_variables: set[str],
+    ) -> ast.body.BodySimpleLiteral:
+        """Replace a negated aggregate by an auxiliary atom with the same negation."""
+        positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
+        variables = _variables([literal]) & global_variables
+        rule_body: list[ast.body.BodyLiteral] = [positive]
+        if variables:
+            rule_body.extend(self._binding_literals(literal, [], body))
+        atom = self._add_rule(literal.location, variables, rule_body)
+        return ast.body.BodySimpleLiteral(
+            self.library, atom.update(self.library, sign=literal.sign)
+        )
+
     def _binding_literals(
-        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+        self,
+        literal: (
+            ast.literals.Literal | ast.body.BodyAggregate | ast.body.BodySetAggregate
+        ),
+        condition: _Condition,
+        body: _Body,
     ) -> list[ast.body.BodyLiteral]:
         """Return the surrounding positive literals, which bind the literal's variables."""
         local = [lit for lit in condition if lit.sign == ast.literals.Sign.NoSign]
@@ -551,6 +622,11 @@ class _ConditionLifter:
         definedness: list[ast.body.BodyLiteral] = []
         for i, literal in enumerate(body):
             others = [*body[:i], *body[i + 1 :]]
+            if self._is_negated_aggregate(literal):
+                new_body.append(
+                    self._lift_aggregate(literal, others, _global_variables(statement))
+                )
+                continue
             new_body.append(self._rewrite_node(literal, others))
             if isinstance(new_body[-1], ast.body.BodyConditionalLiteral):
                 definedness.extend(self._definedness_literals(new_body[-1], others))

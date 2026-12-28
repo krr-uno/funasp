@@ -210,6 +210,61 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_negated_aggregates(self):
+        """A negated aggregate holds if a function in its bounds is undefined."""
+        cases = {
+            "single": (
+                "{ f := 3 }. r :- not #count{ X : X = 1..3 } = f. "
+                "s :- not #count{ X : X = 1..2 } = f.",
+                ["r s", "s\nf=3"],
+            ),
+            "double": (
+                "{ f := 3 }. r :- not not #count{ X : X = 1..3 } = f.",
+                ["", "r\nf=3"],
+            ),
+            "double, self-support": (
+                "f := 1 :- not not #count{ X : X = 1 } = f.",
+                ["", "f=1"],
+            ),
+            "set aggregate, left guard": (
+                "{ f := 1 }. { a }. r :- not f { a }.",
+                ["r", "a r", "r\nf=1", "a\nf=1"],
+            ),
+            "global variable": (
+                "f(1) := 1. f(2) := 5. e(1..2,1). r(X) :- X = 1..3, "
+                "not #count{ Y : e(X,Y) } = f(X). #show r/1.",
+                ["r(2) r(3)"],
+            ),
+            "assigned variable": (
+                "f(2) := 3. v(1..2). r(N) :- N = #count{ Y : v(Y) }, "
+                "not #sum{ Y : v(Y) } != f(N). #show r/1.",
+                ["r(2)"],
+            ),
+            "assignment and disjunction": (
+                "f(1) := 1. v(1..2). g(X) := 1 :- v(X), not { v(3) } != f(X). "
+                "a | b : v(3) :- not { v(3) } = f(1). #show a/0. #show g\\1.",
+                ["a\ng(2)=1"],
+            ),
+            "weak constraint": (
+                "{ f(1) := 0 } = 1. v(1..2). "
+                ":~ v(X), not { v(3) } = f(X). [1,X] #show f\\1.",
+                ["f(1)=0"],
+            ),
+            "negated condition": (
+                "{ f := 1 }. v(1). r :- not #count{ Y : v(Y), not v(f) } = f. "
+                "#show r/0. #show f\\0.",
+                ["r", "r\nf=1"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(program), expected)
+
+    def test_unsafe_negated_aggregate(self):
+        """A negated aggregate does not bind the variables of its bounds."""
+        with self.assertRaises(RuntimeError):
+            self.get_models("f(1) := 1. r(X) :- not #count{ Y : Y = 1 } = f(X).")
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]
