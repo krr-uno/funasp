@@ -70,6 +70,7 @@ funasp/
       literals.py     # term-level unnesting logic
       comparisons.py  # intensional f(t)=v → Ff(t,v) (pools handled)
       restore.py      # un-prefix unpooled non-intensional entries after clingo rewrite
+      show_assignments.py  # show functions as terms __csp(f(X),V) for --out-assign
       constraints.py  # uniqueness constraints :- Ff(X,_), 1 < #count{V: Ff(X,V)}.
   util/
     ast.py            # AST helpers, FreshVariableGenerator, ParsingException, SyntacticError

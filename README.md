@@ -123,13 +123,30 @@ ok :- small(X+1) : value(X).                            % false if some X is not
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)
-prints function atoms back in function syntax (`f(t)=v`)
-instead of the internal predicate representation:
+selects the functions to show:
 
 ```prolog
 #show color\1.
 #show intersection_count\0.
 ```
+
+Shown functions are printed below the atoms, like the values of variables in
+clingcon:
+
+```console
+$ funasp examples/family.lp
+...
+Answer: 1 (Time: 0.007s)
+female(eve) male(adam) orphan(adam) orphan(eve) person(abel) person(adam) person(cain) person(eve)
+Assignment:
+father(abel)=adam father(cain)=adam mother(abel)=eve mother(cain)=eve n_orphan=2
+SATISFIABLE
+...
+```
+
+The option `--out-assign` changes the format. For example,
+`--out-assign='Values:,__csp/2:%0 := %1'` prints `f(t) := v` below the caption
+`Values:`. With `--outf=2`, the JSON output contains terms `__csp(f(t),v)`.
 
 More examples covering each of these constructs can be found in the `examples`
 folder.

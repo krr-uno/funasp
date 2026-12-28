@@ -89,7 +89,11 @@ Shared state lives in `RewriteContext` (`_rewritings/context.py`): the `funasp.c
 - `funasp/core.py` — `Library` (a wrapper around clingo's `Library` that captures/normalizes log messages — e.g. "undefined predicate F…" → "undefined intensional function …" — and carries the `processing_statement` text used in error reports).
 - `funasp/ast/` — the `ast` package. `__init__.py` re-exports the public API; `_core.py` holds the `Statement` wrapper, the `transform_iterable` AST-iteration helper, the parser-prefix constants (`PARSER_PREFIX`, `SOME_MARKER`, `PARSER_SOME_PREFIX`), and `_ast_to_str` (re-prints an as-parsed F-encoded statement back in FASP syntax for error/info messages); `_parsing.py` holds the parse wrappers (`parse_string`/`parse_files`); `_rewritings/` holds the rewrite pipeline.
 - `funasp/util/ast.py` — AST helpers (`create_literal`, `is_function`, `FreshVariableGenerator`, `ParsingException`, `SyntacticError`, `RewritingException`, `SemanticError`).
-- `funasp/solve.py` / `funasp/symbol.py` — `Model` wrapper that re-renders `Ff(t,v)` atoms as `f(t)=v` in output, and symbol helpers.
+- `funasp/solve.py` / `funasp/symbol.py` — `Model` wrapper that gives `Ff(t,v)` atoms and shown `__csp(f(t),v)` terms as `f(t)=v`, and symbol helpers.
+
+### Printing assignments
+
+The application prints models with clingo's own text output. `show_assignments.py` (enabled with `RewriteContext(show_assignments=True)`, which `FaspApp` sets except in Rewrite mode) hides the atoms of every function with `#show Ff/n+1. [false]` and shows `#show __csp(f(X…),V) : Ff(X…,V).` in the program parts that assign it; `#show f\n.` selects functions. `FaspApp` sets clingo's option `--out-assign` to `__csp/2`, as clingcon does, so these terms are printed as `f(t)=v` below `Assignment:`.
 
 ### The function prefix
 

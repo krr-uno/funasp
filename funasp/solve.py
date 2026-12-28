@@ -4,7 +4,7 @@ from clingo_funasp import solve
 from clingo_funasp.symbol import Symbol, SymbolType
 
 from funasp.core import is_auxiliary_name
-from funasp.symbol import FunctionSymbol
+from funasp.symbol import FunctionSymbol, is_assignment
 
 
 class Model:
@@ -64,7 +64,9 @@ class Model:
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type != SymbolType.Function
             or not (
-                symbol.name.startswith(self.prefix) or is_auxiliary_name(symbol.name)
+                symbol.name.startswith(self.prefix)
+                or is_auxiliary_name(symbol.name)
+                or is_assignment(symbol)
             )
         ]
 
@@ -77,10 +79,14 @@ class Model:
     ) -> Sequence[FunctionSymbol]:
         """Return the shown function assignments extracted from the underlying model."""
         return [
-            FunctionSymbol.from_symbol(symbol, len(self.prefix))
+            (
+                FunctionSymbol.from_assignment(symbol)
+                if is_assignment(symbol)
+                else FunctionSymbol.from_symbol(symbol, len(self.prefix))
+            )
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
-            and symbol.name.startswith(self.prefix)
+            and (symbol.name.startswith(self.prefix) or is_assignment(symbol))
             and not is_auxiliary_name(symbol.name)
         ]
 
