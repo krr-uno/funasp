@@ -61,6 +61,10 @@ class RewriteContext:
         }
         #: Predicates added by the rewriting, in the order of their creation.
         self.auxiliary_predicates: list[SymbolSignature] = []
+        #: Functions in literals like ``f(X) = _``, which test if they are defined.
+        self.tested_functions: set[SymbolSignature] = set()
+        #: Functions for which clasp benefits from sharing one atom for these tests.
+        self.projected_functions: set[SymbolSignature] = set()
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
         self.theory = theory

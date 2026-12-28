@@ -38,9 +38,25 @@ rule does not imply:
 - If a function in the assigned value has to bind variables of the arguments or the
   body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
   to guess whether it holds.
+
+The rule is weaker if the body gets values from functions, as in
+``h(X) := Y :- f(X) = Y, Y > 0.`` Its auxiliary rule is ``MDF_h(X) :- MDF_f(X).``, since
+clasp would have to guess whether some value of ``f(X)`` satisfies the body.
+
+Programs may also test whether a function is defined, as in ``p(X) :- f(X) = _.`` Such a
+test must be exact, so ``MDF_f`` cannot be used. Instead, clasp is told which terms are
+surely defined, i.e., assigned by a choice of at least one value, or by a rule whose value
+consists of such terms::
+
+    SDF_f(X) :- #count{ V : p(X,V) } >= 1, q(X).
+    :- SDF_f(X), not Ff(X,_).
+
+The constraint holds in all answer sets. It makes clasp derive that ``f(X)`` is defined
+instead of guessing it.
 """
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from clingo_funasp import ast, symbol
@@ -65,6 +81,11 @@ from funasp.util.ast import (
 )
 
 
+def term_signature(term: ast.terms.TermFunction) -> SymbolSignature:
+    """Return the signature of a function term without pools."""
+    return SymbolSignature(term.name, len(term.pool[0].arguments))
+
+
 class MaybeDefinedPredicates(Protocol):
     """The auxiliary predicates of the functions assigned in the program parts."""
 
@@ -75,6 +96,27 @@ class MaybeDefinedPredicates(Protocol):
         self, function: SymbolSignature, others: Sequence[SymbolSignature]
     ) -> list[str] | None:
         """Return the predicates from which the one of the function can be derived."""
+
+    def add_guarantee(self, guarantee: "Guarantee") -> None:
+        """Record that a rule of the current part surely assigns a function."""
+
+
+@dataclass
+class Guarantee:
+    """
+    A function term that is defined whenever the body of a rule holds.
+
+    If the assigned value contains other functions, their terms are the ``values``,
+    which have to be defined as well. If ``is_choice`` is true, the rule is a choice of
+    at least one value.
+    """
+
+    function: SymbolSignature
+    arguments: Sequence[ast.terms.Term]
+    body: Sequence[ast.body.BodyLiteral]
+    location: Any
+    values: Sequence[ast.terms.TermFunction] = ()
+    is_choice: bool = False
 
 
 def parameter_terms(
@@ -128,12 +170,9 @@ def _definedness_literals(
     location = value.location
     names = None
     if not has_several_values(value):
-        signatures = [
-            SymbolSignature(term.name, len(term.pool[0].arguments)) for term in terms
-        ]
-        names = parts.derive_from(function, signatures)
+        names = parts.derive_from(function, [*map(term_signature, terms)])
     if names is None:
-        anonymous = ast.terms.TermVariable(library, location, "_")
+        anonymous = ast.terms.TermVariable(library, location, "_", anonymous=True)
         equation = make_equation(library, location, value, anonymous)
         return [ast.body.BodySimpleLiteral(library, equation)]
     return [
@@ -276,6 +315,208 @@ def _share_body(
     ]
 
 
+def _requires_element(
+    head: ast.head.HeadSetAggregate | ast.head.HeadAggregate,
+) -> bool:
+    """Return whether an aggregate only holds if one of its elements does."""
+    if (
+        isinstance(head, ast.head.HeadAggregate)
+        and head.function != ast.aggregates.AggregateFunction.Count
+    ):
+        return False
+    relation = ast.literals.Relation
+    bounds: list[tuple[ast.terms.Term, ast.literals.Relation]] = []
+    if head.left is not None:
+        bounds.append((head.left.term, head.left.relation))
+    if head.right is not None:
+        mirrored = {
+            relation.Equal: relation.Equal,
+            relation.Greater: relation.Less,
+            relation.GreaterEqual: relation.LessEqual,
+        }
+        if head.right.relation in mirrored:
+            bounds.append((head.right.term, mirrored[head.right.relation]))
+    least = {relation.Equal: 1, relation.LessEqual: 1, relation.Less: 0}
+    return any(
+        isinstance(term, ast.terms.TermSymbolic)
+        and term.symbol.type == symbol.SymbolType.Number
+        and kind in least
+        and term.symbol.number >= least[kind]
+        for term, kind in bounds
+    )
+
+
+def _is_total(node: AST) -> bool:
+    """Return whether a term is built without operations that may be undefined."""
+    if isinstance(node, ast.terms.TermVariable | ast.terms.TermSymbolic):
+        return True
+    if not isinstance(node, ast.terms.TermFunction | ast.terms.TermTuple):
+        return False
+    return len(node.pool) == 1 and (
+        _is_total(entry)
+        if not isinstance(entry := node.pool[0], ast.terms.ArgumentTuple)
+        else all(map(_is_total, entry.arguments))
+    )
+
+
+def _guarantee(
+    context: RewriteContext, statement: ast.statements.StatementRule
+) -> Guarantee | None:
+    """Return the function term that a rule surely assigns, if any."""
+    head = statement.head
+    assignments = list(_assignments(head))
+    function, (*arguments, value), _ = assignments[0]
+    values: list[ast.terms.TermFunction] = []
+    if isinstance(head, ast.head.HeadSimpleLiteral):
+        values = _intensional_functions(context, value)
+        if len(assignments) != 1 or not _is_total(value):
+            return None
+    elif (
+        not isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate)
+        or not _requires_element(head)
+        or len(assignments) != len(head.elements)
+        or any(
+            [other, *map(str, others)] != [function, *map(str, arguments)]
+            for other, (*others, _), _ in assignments
+        )
+    ):
+        return None
+    terms = [term for term in arguments if isinstance(term, ast.terms.Term)]
+    if any(
+        has_several_values(term) or _intensional_functions(context, term)
+        for term in terms
+    ):
+        return None
+    library = context.lib.library
+    anonymous = ast.terms.TermVariable(library, statement.location, "_", anonymous=True)
+    equations = [
+        ast.body.BodySimpleLiteral(
+            library, make_equation(library, term.location, term, anonymous)
+        )
+        for term in values
+    ]
+    variables = set[str]().union(*map(collect_variables, terms))
+    bound = _bound_variables(context, [*statement.body, *equations])
+    if not variables | _global_body_variables(statement) <= bound:
+        return None
+    is_choice = not isinstance(head, ast.head.HeadSimpleLiteral)
+    return Guarantee(
+        function, terms, statement.body, statement.location, values, is_choice
+    )
+
+
+def _components(
+    literals: Iterable[ast.body.BodyLiteral], variables: set[str], required: set[str]
+) -> list[tuple[set[str], list[ast.body.BodyLiteral]]]:
+    """
+    Group literals that share some of the variables, directly or indirectly.
+
+    Only groups with a required variable are returned.
+    """
+    groups: list[tuple[set[str], list[ast.body.BodyLiteral]]] = []
+    for literal in literals:
+        shared = collect_variables(literal) & variables
+        members = [literal]
+        rest = []
+        for group in groups:
+            if group[0] & shared:
+                shared = shared | group[0]
+                members = [*group[1], *members]
+            else:
+                rest.append(group)
+        groups = [*rest, (shared, members)]
+    return [group for group in groups if group[0] & required]
+
+
+def _weaker_body(
+    context: RewriteContext,
+    parts: MaybeDefinedPredicates,
+    statement: ast.statements.StatementRule,
+) -> Sequence[ast.body.BodyLiteral] | None:
+    """
+    Return a body for the auxiliary atoms that does not depend on values of functions.
+
+    Literals over function terms, like ``f(X) = Y``, are replaced by ``MDF_f(X)``. Other
+    literals are left out if their variables are not bound anymore, like ``Y > 0``. The
+    result is ``None`` if there are no such function terms, if a required variable is
+    not bound anymore, or if the literals are not joined by the values anymore, since
+    the number of instances could grow. For example, the body of
+    ``h(X,Z) := 1 :- f(X) = Y, g(Z) = Y.`` is kept.
+    """
+    library = context.lib.library
+    assignments = list(_assignments(statement.head))
+    not_local = global_variables(statement) - {"_"}
+    required: set[str] = set()
+    for _, (*arguments, _), _ in assignments:
+        if any(_intensional_functions(context, term) for term in arguments):
+            return None
+        required.update(*map(collect_variables, arguments))
+    required &= not_local
+    literals: list[ast.body.BodyLiteral] = []
+    terms: list[ast.terms.TermFunction] = []
+    kept: list[ast.body.BodyLiteral] = []
+    for literal in statement.body:
+        functions = (
+            _intensional_functions(context, literal) if is_positive(literal) else []
+        )
+        if functions:
+            terms.extend(functions)
+        else:
+            kept.append(literal)
+    if not terms or any(
+        len(term.pool) != 1
+        or any(_intensional_functions(context, a) for a in term.pool[0].arguments)
+        for term in terms
+    ):
+        return None
+
+    def atoms(names: Sequence[str]) -> list[ast.body.BodyLiteral]:
+        return [
+            create_body_literal(
+                library, ast.terms.TermFunction(library, term.location, name, term.pool)
+            )
+            for name, term in zip(names, terms)
+        ]
+
+    replaced = atoms([term.name for term in terms])
+    while True:
+        literals = [*replaced, *kept]
+        bound = _bound_variables(context, literals)
+        remaining = [
+            literal
+            for literal in kept
+            if collect_variables(literal) & not_local <= bound
+        ]
+        if len(remaining) == len(kept):
+            break
+        kept = remaining
+    if not required <= bound:
+        return None
+    joined = _components(literals, not_local, required)
+    if len(joined) > len(_components(statement.body, not_local, required)):
+        return None
+    signatures = [*map(term_signature, terms)]
+    names: list[str] | None = None
+    for function in dict.fromkeys(function for function, _, _ in assignments):
+        names = parts.derive_from(function, signatures)
+        if names is None:
+            return None
+    assert names is not None
+    connected = [literal for _, group in joined for literal in group]
+    result = [
+        atom
+        for atom, literal in zip(atoms(names), replaced)
+        if any(literal is other for other in connected)
+    ]
+    result.extend(
+        literal
+        for literal in kept
+        if not collect_variables(literal) & not_local
+        or any(literal is other for other in connected)
+    )
+    return result
+
+
 def derive_assigned_terms(
     context: RewriteContext,
     parts: MaybeDefinedPredicates,
@@ -285,17 +526,24 @@ def derive_assigned_terms(
     Add rules that derive the function terms that a rule may assign.
 
     The auxiliary predicates are managed by ``parts``. The arguments of their atoms are
-    those of the function,
-    followed by the parameters of the current program part.
+    those of the function, followed by the parameters of the current program part.
     """
     if not isinstance(statement, ast.statements.StatementRule) or not any(
         _assignments(statement.head)
     ):
         return [statement]
-    result: list[ast.statements.Statement] = [*_share_body(context, statement)]
-    statement = result[-1]
-    assert isinstance(statement, ast.statements.StatementRule)
     library = context.lib.library
+    result: list[ast.statements.Statement] = [statement]
+    weaker_body = _weaker_body(context, parts, statement)
+    if weaker_body is None:
+        result = [*_share_body(context, statement)]
+        statement = result[-1]
+        assert isinstance(statement, ast.statements.StatementRule)
+    guarantee = _guarantee(context, statement)
+    if guarantee is not None:
+        parts.add_guarantee(guarantee)
+    if weaker_body is not None:
+        statement = statement.update(library, body=weaker_body)
     location = statement.location
     all_variables = collect_variables(statement)
     not_local = global_variables(statement)

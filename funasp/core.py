@@ -36,14 +36,25 @@ def maybe_defined_name(function: str, prefix: str) -> str:
     return f"MD{prefix}_{function}"
 
 
+def surely_defined_name(function: str, prefix: str) -> str:
+    """
+    Return the name of the auxiliary predicate for terms that are surely defined.
+
+    It is ``SDF_f`` for a function ``f`` and the prefix ``F``.
+    """
+    return f"SD{prefix}_{function}"
+
+
 def is_auxiliary_name(name: str, prefix: str) -> bool:
     """
     Return whether a predicate name was generated for an auxiliary predicate.
 
     The ``prefix`` is the one of function predicates.
     """
-    return name.startswith(maybe_defined_name("", prefix)) or (
-        name.startswith(AUXILIARY_PREFIX) and name[len(AUXILIARY_PREFIX) :].isdigit()
+    if name.startswith(AUXILIARY_PREFIX):
+        return name[len(AUXILIARY_PREFIX) :].isdigit()
+    return name.startswith(
+        (maybe_defined_name("", prefix), surely_defined_name("", prefix))
     )
 
 
@@ -100,7 +111,7 @@ class Library:
         self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
-        self._maybe_defined_names: set[tuple[str, int]] = set()
+        self._part_names: set[tuple[str, int]] = set()
 
     def fresh_auxiliary_name(self) -> str:
         """
@@ -112,23 +123,19 @@ class Library:
         self._auxiliary_count += 1
         return f"{AUXILIARY_PREFIX}{self._auxiliary_count}"
 
-    def fresh_maybe_defined_name(
-        self, function: str, arity: int, prefix: str, part: str = "base"
-    ) -> str:
+    def fresh_part_name(self, name: str, arity: int, part: str) -> str:
         """
-        Return a new name for the predicate of the terms of a function that may be defined.
+        Return a new name for an auxiliary predicate that belongs to a program part.
 
-        The name contains those of the function and of its program part, unless this is
-        ``base``. A number follows if a predicate with this name and ``arity`` exists.
+        The given name is followed by the one of the part, unless this is ``base``. A
+        number follows if a predicate with this name and ``arity`` exists.
         """
-        base = maybe_defined_name(function, prefix)
-        if part != "base":
-            base = f"{base}_{part}"
+        base = name if part == "base" else f"{name}_{part}"
         name, count = base, 1
-        while (name, arity) in self._maybe_defined_names:
+        while (name, arity) in self._part_names:
             count += 1
             name = f"{base}_{count}"
-        self._maybe_defined_names.add((name, arity))
+        self._part_names.add((name, arity))
         return name
 
     def processing_statement(self, statement: str) -> None:

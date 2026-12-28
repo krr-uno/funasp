@@ -72,7 +72,7 @@ funasp/
       restore.py      # un-prefix unpooled non-intensional entries after clingo rewrite
       assigned_terms.py  # MDF_f(X) :- Body. for each rule assigning f(X)
       show_assignments.py  # show functions as terms __csp(f(X),V) for --out-assign
-      constraints.py  # uniqueness constraints :- MDF_f(X), 1 < #count{V: Ff(X,V)}.
+      constraints.py  # uniqueness constraints :- MDF_f(X), 1 < #count{V: Ff(X,V)}. and SDF_f (surely defined)
   util/
     ast.py            # AST helpers, FreshVariableGenerator, ParsingException, SyntacticError
     iterables.py      # iteration helpers

@@ -63,7 +63,7 @@ CASES = {
         "f(X) := g(X)+(1..2) :- X < 0.",
         """
         Ff(X,FUN+__A_0) :- Fg(X,FUN); __A_0=1..2; X<0.
-        MDF_f(X) :- Fg(X,FUN); __A_1=1..2; _=FUN+__A_1; X<0.
+        MDF_f(X) :- Fg(X,FUN); __A_2=1..2; __A_1=FUN+__A_2; X<0.
         """,
     ),
     "recursive function": (
@@ -103,6 +103,62 @@ CASES = {
         MDF_f(X) :- AUX1(N,X).
         """,
     ),
+    "value used in the body": (
+        "f(X) := Y :- g(X) = Y, Y > 1, r(Y,Z), b.",
+        """
+        Ff(X,Y) :- Fg(X,Y); r(Y,*); b; Y>1.
+        MDF_f(X) :- MDF_g_end(X); b.
+        """,
+    ),
+    "value joins the body": (
+        "f(X,Z) := 1 :- g(X) = Y, g(Z) = Y.",
+        """
+        Ff(X,Z,1) :- Fg(X,Y); Fg(Z,Y).
+        MDF_f(X,Z) :- Fg(X,Y); Fg(Z,Y).
+        """,
+    ),
+    "value needed for an argument": (
+        "f(X,Y+1) := 1 :- g(X) = Y.",
+        """
+        Ff(X,1*Y+1,1) :- Fg(X,Y).
+        MDF_f(X,1*Y+1) :- Fg(X,Y).
+        """,
+    ),
+    "value used in another function": (
+        "f(X) := Z :- q(X), g(X) = Y, g(Y) = Z.",
+        """
+        Ff(X,Z) :- q(X); Fg(X,Y); Fg(Y,Z).
+        MDF_f(X) :- MDF_g_end(X); q(X).
+        """,
+    ),
+    "nested functions in the body": (
+        "f(X) := Y :- g(g(X)) = Y.",
+        """
+        Ff(X,Y) :- Fg(FUN,Y); Fg(X,FUN).
+        MDF_f(X) :- Fg(FUN,*); Fg(X,FUN).
+        """,
+    ),
+    "value of a recursive function": (
+        "f(X) := Y :- f(X-1) = Y, g(X) = Y.",
+        """
+        Ff(X,Y) :- Ff(1*X+(-1),Y); Fg(X,Y).
+        MDF_f(X) :- Ff(1*X+(-1),Y); Fg(X,Y).
+        """,
+    ),
+    "function in an argument with a value in the body": (
+        "f(g(X)) := Y :- g(X) = Y.",
+        """
+        Ff(FUN,Y) :- Fg(X,Y); Fg(X,FUN).
+        MDF_f(FUN) :- Fg(X,*); Fg(X,FUN).
+        """,
+    ),
+    "value used in a choice": (
+        "{ f(X) := A : r(Y,A) } :- g(X) = Y.",
+        """
+        #count { 0,Ff(X,A): Ff(X,A): r(Y,A) } :- Fg(X,Y).
+        MDF_f(X) :- MDF_g_end(X).
+        """,
+    ),
 }
 
 FACTS = "q(1..2). r(1,1..2). r(2,3). { g(X) := 1..2 } :- X=1..3. "
@@ -140,3 +196,90 @@ class TestAssignedTerms(unittest.TestCase):
                     self.assertEqual(len(symbols), len(set(symbols)))
                     found = True
                 self.assertTrue(found)
+
+    def rewrite(self, program: str) -> list[str]:
+        """Return the lines of the rewritten program."""
+        control = Control(Library(logger=lambda _, message: None))
+        control.parse_string(program)
+        return [line.strip() for line in control.get_rewritten_program().splitlines()]
+
+    def test_surely_defined(self):
+        """Clasp is told that functions are defined if the program tests for it."""
+        rule = "1 { f(X) := A : r(X,A) } :- q(X). "
+        self.assertFalse(any("SDF" in line for line in self.rewrite(rule)))
+        lines = self.rewrite(
+            rule + "h(X) := (f(X),k(X)). k(X) := 1 :- q(X). p(X) :- h(X) = _."
+        )
+        self.assertEqual(
+            [line for line in lines if "SDF" in line or line.startswith("p")],
+            [
+                "p(X) :- Fh(X,*).",
+                "SDF_f(X) :- q(X).",
+                "SDF_h(X) :- SDF_f(X); SDF_k(X).",
+                "SDF_k(X) :- q(X).",
+                ":- SDF_h(X0); not Fh(X0,*).",
+            ],
+        )
+
+    def test_surely_defined_in_parts(self):
+        """Every part has its own statements for the functions it surely assigns."""
+        lines = self.rewrite("""
+            p(X) :- f(X) = _.
+            #program step(t).
+            f(t) := #some{1;2}. h(X) := f(X) :- X = t.
+            #program check(t).
+            f(X) := h(X).
+            """)
+        self.assertEqual(
+            [line for line in lines if "SDF" in line or line.startswith("p")],
+            [
+                "p(X) :- Ff(X,__A_0).",
+                "SDF_f_step(t,t).",
+                "SDF_h_step(t,t) :- SDF_f_step(t,t).",
+                ":- SDF_f_step(X0,t); not Ff(X0,*).",
+                ":- SDF_h_step(X0,t); not Fh(X0,*).",
+            ],
+        )
+
+    def test_choices_of_a_value(self):
+        """Only choices that surely assign one function term lead to constraints."""
+        cases = {
+            "1 { f(X) := 1..2 } :- q(X).": True,
+            "0 < { f(X) := 1..2 } :- q(X).": True,
+            "{ f(X) := 1..2 } >= 1 :- q(X).": True,
+            "{ f(X) := 1..2 } > 0 :- q(X).": True,
+            "{ f(X) := 1..2 } = 2 :- q(X).": True,
+            "1 <= #count{ A : f(X) := A : r(X,A) } :- q(X).": True,
+            "{ f(X) := 1..2 } :- q(X).": False,
+            "0 { f(X) := 1..2 } 1 :- q(X).": False,
+            "{ f(X) := 1..2 } < 2 :- q(X).": False,
+            "{ f(X) := 1..2 } = N :- q(X), N = 1.": False,
+            "1 <= #sum{ A : f(X) := A : r(X,A) } :- q(X).": False,
+            "1 { f(X) := 1; f(1) := 2 } :- q(X).": False,
+            "1 { f(X) := 1; q(X+1) } :- q(X).": False,
+            "1 { f(X) := 1 : q(X) }.": False,
+            "1 { f(1..2) := 1 }.": False,
+            "1 { f(g(X)) := 1 } :- q(X).": False,
+        }
+        for rule, expected in cases.items():
+            with self.subTest(rule):
+                lines = self.rewrite(f"{rule} p(X) :- f(X) = _. g(1) := 1.")
+                self.assertEqual(any("SDF" in line for line in lines), expected)
+
+    def test_values_of_surely_defined_functions(self):
+        """Operations in the value may be undefined, so nothing is known then."""
+        choice = "f(X) := #some{1..2} :- q(X). p(X) :- h(X) = _. "
+        cases = {
+            "h(X) := f(X).": True,
+            "h(X) := (f(X),k(1)).": True,
+            "h(X) := f(X) :- not q(X+1), q(X).": True,
+            "h(X) := f(X)+1.": False,
+            "h(X) := (f(X),g(X)).": False,
+            "h(X) := 1 :- q(X).": False,
+            "h(X) := h(X).": False,
+            "h(1..2) := f(1).": False,
+        }
+        for rule, expected in cases.items():
+            with self.subTest(rule):
+                lines = self.rewrite(f"{choice} {{ g(1) := 1 }}. {rule}")
+                self.assertEqual(any("SDF" in line for line in lines), expected)
