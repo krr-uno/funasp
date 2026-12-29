@@ -15,7 +15,8 @@ code of funasp. It is deliberately simple:
   literal without its negation holds for all of them, and
 - functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
 
-All variables range over the predicate ``d``, so that all programs are safe.
+Variables range over the predicate ``d`` or are bound by an aggregate, so that all
+programs are safe. The auxiliary rules use ``aux0`` for all values that they may have.
 
 Arithmetic and intervals only occur in negated literals and in the bounds of negated
 aggregates, because funasp and clingo treat undefined operations differently on purpose. Atoms with functions in set aggregates are left out as well,
@@ -134,16 +135,30 @@ class Head:
 
 
 @dataclass(frozen=True)
-class Rule:
-    """A rule whose variables all occur in atoms ``d(X)``."""
+class Variable:
+    """A variable bound by ``d(X)`` or, with a condition, by ``X+1 = #count{...}``."""
 
-    variables: tuple[str, ...]
+    name: str
+    offset: str = ""
+    condition: Literal | None = None
+
+    def __str__(self) -> str:
+        if self.condition is None:
+            return f"d({self.name})"
+        return f"{self.name}{self.offset} = #count{{ Z : d(Z), {self.condition} }}"
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A rule whose variables are all bound."""
+
+    variables: tuple[Variable, ...]
     head: Head
     body: tuple[Any, ...]
 
     def __str__(self) -> str:
-        domain = [f"d({name})" for name in self.variables]
-        return f"{self.head} :- {'; '.join([*domain, *map(str, self.body)])}."
+        body = "; ".join(map(str, [*self.variables, *self.body]))
+        return f"{self.head} :- {body}."
 
 
 class Generator:
@@ -270,9 +285,17 @@ class Generator:
     def rule(self) -> Rule:
         """Generate a rule."""
         variables = self.random.choice([("X",), ("X", "Y")])
+        bindings: list[Variable] = []
+        for i, name in enumerate(variables):
+            if self.random.random() < 0.85:
+                bindings.append(Variable(name))
+                continue
+            offset = self.random.choice(["", "+1"])
+            condition = self.condition([*variables[:i], "Z"])
+            bindings.append(Variable(name, offset, condition))
         size = self.random.randint(0, 2)
         body = tuple(self.body_literal(variables) for _ in range(size))
-        return Rule(variables, self.head(variables), body)
+        return Rule(tuple(bindings), self.head(variables), body)
 
     def program(self) -> list[Rule]:
         """Generate the rules of a program."""
@@ -355,7 +378,7 @@ class Translator:
     def __init__(self, rules: Iterable[Rule]) -> None:
         """Translate the rules."""
         self.numbers = count(1)
-        self.rules: list[str] = []
+        self.rules: list[str] = ["aux0(-1..3). aux0(a)."]
         for rule in rules:
             for head, *body in product(expand(rule.head), *map(expand, rule.body)):
                 self.rule(rule.variables, head, body)
@@ -391,7 +414,7 @@ class Translator:
         """Add an auxiliary rule and return its head."""
         names = sorted(variables)
         atom = f"aux{next(self.numbers)}({','.join(['0', *names])})"
-        domain = [f"d({name})" for name in names]
+        domain = [f"aux0({name})" for name in names]
         self.rules.append(f"{atom} :- {'; '.join([*domain, *body])}.")
         return atom
 
@@ -417,7 +440,7 @@ class Translator:
         # The variables of the domain and the ones of the intervals.
         names = [*sorted(variables), *(name for name, _ in intervals)]
         atom = f"aux{next(self.numbers)}({','.join(names)})"
-        domain = [f"d({name})" for name in sorted(variables)]
+        domain = [f"aux0({name})" for name in sorted(variables)]
         self.rules.append(f"{atom} :- {'; '.join([*domain, *values, *body])}.")
         fails = self.auxiliary(variables, [*values, f"not {atom}"])
         nonempty = self.auxiliary(variables, values)
@@ -466,9 +489,19 @@ class Translator:
             return [self.negated(variables, intervals, [*atoms, aggregate])]
         return [f"{node.sign}{self.auxiliary(variables, [*atoms, aggregate])}"]
 
-    def rule(self, variables: Sequence[str], head: Head, body: Sequence[Any]) -> None:
+    def rule(
+        self, bindings: Sequence[Variable], head: Head, body: Sequence[Any]
+    ) -> None:
         """Translate a rule without pools."""
-        literals = [f"d({name})" for name in variables]
+        variables = [variable.name for variable in bindings]
+        literals: list[str] = []
+        for variable in bindings:
+            if variable.condition is None:
+                literals.append(str(variable))
+                continue
+            elements = self.elements(Term("Z"), variable.condition)
+            name = f"{variable.name}{variable.offset}"
+            literals.append(f"{name} = #count{{ {elements} }}")
         for node in body:
             literals.extend(self.body_literal(node, variables))
         text = ""
@@ -483,18 +516,18 @@ class Translator:
                 text = f"{atom}{self.flat(head.value, literals)})"
             else:
                 assert head.condition is not None
-                variable = Term("Z")
+                value = Term("Z")
                 if head.kind == "count":
                     text = f"{atom}N)"
-                    elements = self.elements(variable, head.condition)
+                    elements = self.elements(value, head.condition)
                     literals.append(f"N = #count{{ {elements} }}")
                 else:
                     bound = head.bound
                     if head.kind == "some":
                         bound = " = 1"
-                        elements = self.elements(variable, head.condition)
+                        elements = self.elements(value, head.condition)
                         literals.append(f"#count{{ {elements} }} >= 1")
-                    elements = self.elements(variable, head.condition, atom)
+                    elements = self.elements(value, head.condition, atom)
                     text = f"{{ {elements} }}{bound}"
         self.rules.append(f"{text} :- {'; '.join(literals)}.")
 

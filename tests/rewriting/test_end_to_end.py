@@ -430,6 +430,48 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
 
+    def test_variables_bound_by_aggregates(self):
+        """Aggregates may bind the variables of literals with an auxiliary rule."""
+        facts = "p(3). q(1..2). f(2) := 7. #show a/1. "
+        count = "#count{ Y : q(Y) }"
+        unknown = "X = #count{ Y : q(Y), not p(Y+1) }"
+        cases = {
+            "variable": (f"a(X) :- X = {count}, not p(X..3).", ["a(2)"]),
+            "sum": (f"a(X) :- X+1 = {count}, not p(X..3).", ["a(1)"]),
+            "sum on the right": (f"a(X) :- {count} = X+1, not p(X..3).", ["a(1)"]),
+            "set aggregate": ("a(X) :- 2*X = { q(Y) }, not p(X..3).", ["a(1)"]),
+            "tuple": (
+                "a(X) :- (X+1,1) = #max{ (Y,1) : q(Y) }, not p(X..3).",
+                ["a(1)"],
+            ),
+            "function": (f"a(X) :- f(X)-5 = {count}, not p(X..3).", ["a(2)"]),
+            "in a condition": (
+                f"a(X) :- X+1 = {count}, 1 = #count{{ Z : q(Z), not p(X..Z) }}, "
+                "2 = #count{ Z : q(Z), not p(X+Z) }.",
+                [""],
+            ),
+            "chain": (
+                f"a(X) :- Z+1 = {count}, X = #sum{{ Y : q(Y), Y <= Z }}, not p(X..3).",
+                ["a(1)"],
+            ),
+            "chain with a function in the head": (
+                "a(f(Z)) :- X = #sum{ Y : q(Y), Y < Z }, not p(X..3).",
+                ["a(7)"],
+            ),
+            "own aggregate": (f"a(X) :- {unknown}, X < 5.", ["a(1)"]),
+            "equation with the own aggregate": (
+                f"a(X) :- {unknown}, Z = X+1, Z < 5.",
+                ["a(1)"],
+            ),
+            "aggregate over the variable of the own aggregate": (
+                f"a(Z) :- {unknown}, Z+1 = #count{{ Y : q(Y), not p(Y+X) }}.",
+                ["a(0)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
     def test_negated_literals_do_not_copy_rules(self):
         """The number of rules is linear in the number of negated intervals and pools."""
         for literal in (
