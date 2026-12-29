@@ -52,6 +52,7 @@ class RewriteContext:
         self.show_assignments = show_assignments
         self.is_complete = is_complete
         self.prefix_function = prefix_function
+        self.lib.function_prefixes.add(prefix_function)
         self.ctx = ClingoRewriteContext(self.lib.library, self.lib.clingo_logger)
         self.ctx.project_anonymous = True
         self.intensional_functions: set[SymbolSignature] = (

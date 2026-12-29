@@ -10,7 +10,6 @@ carries the ``processing_statement`` text used in error reports.
 import re
 import typing
 
-from clingo_funasp import ast
 from clingo_funasp.core import Library as ClingoLibrary
 from clingo_funasp.core import Logger, Message, MessageCode, Note
 
@@ -94,7 +93,6 @@ class Library:
     ) -> None:
         """Initialize the clingo library wrapper and its message handling state."""
         self.error_messages: list[Message] = []
-        self.last_error_reported = 0
         self.shared = shared
         self.slotted = slotted
         self.logger = logger
@@ -107,7 +105,8 @@ class Library:
         # clingo object and function that does (controls, programs, rewrite
         # contexts, applications and the parse functions).
         self.clingo_logger = Logger(self.handle_log_message, message_limit)
-        self.original_statements: dict[str, list[ast.statements.Statement]] = {}
+        #: The prefixes of function predicates in the programs rewritten so far.
+        self.function_prefixes: set[str] = set()
         self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
@@ -146,12 +145,6 @@ class Library:
         """Clear the currently processing statement."""
         self._processing_statement = None
 
-    # def add_original_statement(self, statement: ast.statements.Statement) -> None:
-    #     file = statement.location.begin.file
-    #     if file not in self.original_statements:
-    #         self.original_statements[file] = []
-    #     self.original_statements[file].append(statement)
-
     def handle_log_message(self, message: Message) -> None:
         """Capture, normalize, and optionally forward messages emitted by clingo."""
         self.error_messages.append(message)
@@ -181,14 +174,28 @@ class Library:
                 text=f"operation undefined in:\n  {statement}",
                 notes=(note, *message.notes),
             )
-        # An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
-        if match := re.fullmatch(r"undefined predicate F(\w+)/(\d+)", message.text):
-            if str(message.location) == "<functional>:0:0-0":
-                return None
-            name, arity = match[1], int(match[2]) - 1
-            return message._replace(
-                text=f"undefined intensional function {name}\\{arity}"
-            )
+        if match := re.fullmatch(r"undefined predicate (\S+)/(\d+)", message.text):
+            return self._normalize_undefined_predicate(message, match[1], int(match[2]))
+        return message
+
+    def _normalize_undefined_predicate(
+        self, message: Message, name: str, arity: int
+    ) -> Message | None:
+        """
+        Report undefined functions as such and drop messages about generated atoms.
+
+        An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
+        """
+        if str(message.location).startswith("<functional>") or any(
+            is_auxiliary_name(name, prefix) for prefix in self.function_prefixes
+        ):
+            return None
+        for prefix in sorted(self.function_prefixes, key=len, reverse=True):
+            if name.startswith(prefix):
+                function = f"{name[len(prefix) :]}\\{arity - 1}"
+                return message._replace(
+                    text=f"undefined intensional function {function}"
+                )
         return message
 
     def __enter__(self) -> typing.Self:

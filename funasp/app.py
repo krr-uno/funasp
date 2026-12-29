@@ -2,7 +2,7 @@ import sys
 from typing import Optional, Sequence
 
 from clingo_funasp import core
-from clingo_funasp.app import App, AppOptions, Flag, clingo_main
+from clingo_funasp.app import App, AppOptions, clingo_main
 from clingo_funasp.control import Control as ClingoControl
 from clingo_funasp.control import ControlMode as ClingoControlMode
 from colorama import Fore, Style
@@ -24,21 +24,15 @@ class FaspApp(App):
     def __init__(self, library: Library, clingo_options: Sequence[str]) -> None:
         """Initialize the FaspApp instance."""
         super().__init__("funasp", __version__, logger=library.clingo_logger)
-        self._order = Flag()
         self._library = library
         self._clingo_options = clingo_options
         self._prefix = "F"
-        self._print_rewrite = False
         self._control: Optional[Control] = None
         self._errors: list[Exception] = []
         self._clingcon = create_clingcon(library)
 
     def register_options(self, options: AppOptions) -> None:
         """Register the command-line options supported by this application."""
-        options.add_flag(
-            "fasp", "order", "Print atoms in models in order.", self._order
-        )
-
         options.add(
             "fasp",
             "prefix-fun",
