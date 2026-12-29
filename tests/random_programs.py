@@ -1,0 +1,427 @@
+"""
+Random programs together with a reference translation into plain ASP.
+
+Each program is built as a small tree, from which two texts are generated: the
+program with functions, and an equivalent one for clingo. The latter follows the
+translation in the paper (make the program plain, then flatten it) without using any
+code of funasp. It is deliberately simple:
+
+- every occurrence of a function ``f(t)`` becomes a variable ``V`` with ``value_f(t,V)``,
+- every negated literal, every main literal of a conditional literal and every
+  comparison in a set aggregate that contains a function gets an auxiliary rule,
+- every pool is expanded into copies of the statement, element or literal, and
+- functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
+
+All variables range over the predicate ``d``, so that all programs are safe.
+
+Arithmetic is left out, because funasp and clingo treat undefined operations
+differently on purpose. Atoms with functions in set aggregates are left out as well,
+since the paper does not say how to count them.
+"""
+
+from dataclasses import dataclass, replace
+from itertools import chain, count, product
+from random import Random
+from typing import Any, Iterable, Sequence
+
+#: The arities of the functions that programs may assign.
+FUNCTIONS = {"f": 1, "g": 0, "h": 2}
+
+
+@dataclass(frozen=True)
+class Term:
+    """A variable or constant if there are no arguments, or a tuple without a name."""
+
+    name: str
+    pool: tuple[tuple["Term", ...], ...] = ()
+
+    def __str__(self) -> str:
+        if not self.pool:
+            return self.name
+        return f"{self.name}({';'.join(','.join(map(str, a)) for a in self.pool)})"
+
+
+@dataclass(frozen=True)
+class Literal:
+    """An atom, or a comparison if there is a relation."""
+
+    sign: str
+    left: Term
+    relation: str = ""
+    right: Term | None = None
+
+    def __str__(self) -> str:
+        if self.right is None:
+            return f"{self.sign}{self.left}"
+        return f"{self.sign}{self.left} {self.relation} {self.right}"
+
+
+@dataclass(frozen=True)
+class Conditional:
+    """A conditional literal ``literal : d(Z), condition``."""
+
+    literal: Literal
+    condition: Literal
+
+    def __str__(self) -> str:
+        return f"{self.literal} : d(Z), {self.condition}"
+
+
+@dataclass(frozen=True)
+class Count:
+    """An aggregate ``#count{ term : d(Z), condition } relation bound``."""
+
+    sign: str
+    term: Term
+    condition: Literal
+    relation: str
+    bound: Term
+
+    def __str__(self) -> str:
+        return (
+            f"{self.sign}#count{{ {self.term} : d(Z), {self.condition} }} "
+            f"{self.relation} {self.bound}"
+        )
+
+
+@dataclass(frozen=True)
+class SetCount:
+    """A set aggregate ``{ literal : d(Z) } relation bound``."""
+
+    literal: Literal
+    relation: str
+    bound: Term
+
+    def __str__(self) -> str:
+        return f"{{ {self.literal} : d(Z) }} {self.relation} {self.bound}"
+
+
+@dataclass(frozen=True)
+class Head:
+    """
+    A head that assigns a value to a function or derives an atom.
+
+    The kind is ``atom``, ``assign``, ``some``, ``choice``, ``count`` or ``constraint``.
+    """
+
+    kind: str
+    target: Term | None = None
+    value: Term | None = None
+    condition: Literal | None = None
+    bound: str = ""
+
+    def __str__(self) -> str:
+        return {
+            "constraint": "",
+            "atom": f"{self.target}",
+            "assign": f"{self.target} := {self.value}",
+            "some": f"{self.target} := #some{{ Z : d(Z), {self.condition} }}",
+            "count": f"{self.target} := #count{{ Z : d(Z), {self.condition} }}",
+            "choice": f"{{ {self.target} := Z : d(Z), {self.condition} }}{self.bound}",
+        }[self.kind]
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A rule whose variables all occur in atoms ``d(X)``."""
+
+    variables: tuple[str, ...]
+    head: Head
+    body: tuple[Any, ...]
+
+    def __str__(self) -> str:
+        domain = [f"d({name})" for name in self.variables]
+        return f"{self.head} :- {'; '.join([*domain, *map(str, self.body)])}."
+
+
+class Generator:
+    """Generate random programs."""
+
+    def __init__(self, seed: int) -> None:
+        """Initialize the generator, whose programs are determined by the seed."""
+        self.random = Random(seed)
+
+    def term(self, variables: Sequence[str], depth: int) -> Term:
+        """Generate a term."""
+        number = self.random.random()
+        if depth == 0 or number < 0.35:
+            return Term(self.random.choice([*variables, *variables, "1", "2", "a"]))
+        if number < 0.45:
+            return Term("g")
+        if number < 0.5:
+            return Term("u", (self.terms(variables, depth, 1),))
+        if number < 0.55:
+            return Term("", (self.terms(variables, depth, 2),))
+        if number < 0.63:
+            arities = self.random.choice([(1, 1), (1, 2), (2, 1)])
+            name = self.random.choice("fu")
+            return Term(name, tuple(self.terms(variables, depth, a) for a in arities))
+        name = self.random.choice("fffh")
+        return Term(name, (self.terms(variables, depth, FUNCTIONS[name]),))
+
+    def terms(
+        self, variables: Sequence[str], depth: int, number: int
+    ) -> tuple[Term, ...]:
+        """Generate the arguments of a term."""
+        return tuple(self.term(variables, depth - 1) for _ in range(number))
+
+    def sign(self) -> str:
+        """Generate a negation, which is empty in half of the cases."""
+        return self.random.choice(["", "", "not ", "not not "])
+
+    def comparison(self, variables: Sequence[str]) -> Literal:
+        """Generate a comparison."""
+        relation = self.random.choice(["=", "=", "!=", "<"])
+        left, right = self.term(variables, 2), self.term(variables, 1)
+        return Literal(self.sign(), left, relation, right)
+
+    def literal(self, variables: Sequence[str]) -> Literal:
+        """Generate an atom, a comparison or a test whether a function is defined."""
+        number = self.random.random()
+        if number < 0.5:
+            name = self.random.choice("pq")
+            return Literal(self.sign(), Term(name, (self.terms(variables, 2, 1),)))
+        if number < 0.6:
+            function = Term("f", (self.terms(variables, 2, 1),))
+            return Literal(self.sign(), function, "=", Term("_"))
+        return self.comparison(variables)
+
+    def body_literal(self, variables: Sequence[str]) -> Any:
+        """Generate a body literal."""
+        local = [*variables, "Z"]
+        number = self.random.random()
+        if number < 0.6:
+            return self.literal(variables)
+        if number < 0.75:
+            return Conditional(self.literal(local), self.literal(local))
+        relation = self.random.choice(["=", ">=", "<"])
+        if number < 0.9:
+            term, bound = self.term(local, 1), self.term(variables, 1)
+            sign = self.random.choice(["", "not ", "not not "])
+            return Count(sign, term, self.literal(local), relation, bound)
+        comparison = expand(self.comparison(local))[0]
+        return SetCount(comparison, relation, Term(self.random.choice("12")))
+
+    def head(self, variables: Sequence[str]) -> Head:
+        """Generate a head."""
+        kind = self.random.choices(
+            ["atom", "assign", "some", "choice", "count", "constraint"],
+            [3, 3, 2, 2, 1, 1],
+        )[0]
+        if kind == "constraint":
+            return Head(kind)
+        if kind == "atom":
+            name = self.random.choice("pq")
+            return Head(kind, Term(name, (self.terms(variables, 2, 1),)))
+        name = self.random.choice("ffgh")
+        arguments = tuple(
+            Term(self.random.choice([*variables, *variables, "1"]))
+            for _ in range(FUNCTIONS[name])
+        )
+        target = Term(name, (arguments,) if arguments else ())
+        if kind == "assign":
+            # A value like ``u(f(X))`` could lead to infinitely many terms.
+            value = self.term(variables, 2)
+            while is_constructed(value):
+                value = self.term(variables, 2)
+            return Head(kind, target, value)
+        bound = self.random.choice(["", " = 1", " <= 1"]) if kind == "choice" else ""
+        condition = self.literal([*variables, "Z"])
+        return Head(kind, target, None, condition, bound)
+
+    def rule(self) -> Rule:
+        """Generate a rule."""
+        variables = self.random.choice([("X",), ("X", "Y")])
+        size = self.random.randint(0, 2)
+        body = tuple(self.body_literal(variables) for _ in range(size))
+        return Rule(variables, self.head(variables), body)
+
+    def program(self) -> list[Rule]:
+        """Generate the rules of a program."""
+        return [self.rule() for _ in range(self.random.randint(1, 4))]
+
+
+def is_constructed(term: Term) -> bool:
+    """Return whether a function that programs do not assign has a complex argument."""
+    arguments = [argument for entry in term.pool for argument in entry]
+    return any(map(is_constructed, arguments)) or any(
+        argument.pool or argument.name == "g"
+        for entry in term.pool
+        if FUNCTIONS.get(term.name) != len(entry)
+        for argument in entry
+    )
+
+
+def expand(node: Any) -> list[Any]:
+    """Return a copy of a term or literal for each choice of entries in its pools."""
+    if isinstance(node, Term):
+        if not node.pool:
+            return [node]
+        return [
+            Term(node.name, (arguments,))
+            for entry in node.pool
+            for arguments in product(*map(expand, entry))
+        ]
+    if isinstance(node, Literal):
+        rights = [None] if node.right is None else expand(node.right)
+        return [
+            replace(node, left=left, right=right)
+            for left, right in product(expand(node.left), rights)
+        ]
+    if isinstance(node, Count):
+        # The pools in the element are expanded when it is translated.
+        return [replace(node, bound=bound) for bound in expand(node.bound)]
+    if isinstance(node, Head):
+        targets = [None] if node.target is None else expand(node.target)
+        values = [None] if node.value is None else expand(node.value)
+        return [
+            replace(node, target=target, value=value)
+            for target, value in product(targets, values)
+        ]
+    # The pools in a conditional literal are expanded when it is translated.
+    return [node]
+
+
+def variables_of(*terms: Term | None) -> set[str]:
+    """Return the variables in the terms."""
+    result: set[str] = set()
+    for term in terms:
+        if term is not None and term.pool:
+            result |= variables_of(*chain(*term.pool))
+        elif term is not None and term.name in ("X", "Y", "Z"):
+            result.add(term.name)
+    return result
+
+
+class Translator:
+    """Translate a program into plain ASP."""
+
+    def __init__(self, rules: Iterable[Rule]) -> None:
+        """Translate the rules."""
+        self.numbers = count(1)
+        self.rules: list[str] = []
+        for rule in rules:
+            for head, *body in product(expand(rule.head), *map(expand, rule.body)):
+                self.rule(rule.variables, head, body)
+        for name, arity in FUNCTIONS.items():
+            arguments = "".join(f"X{i}," for i in range(arity))
+            self.rules.append(
+                f":- value_{name}({arguments}V), value_{name}({arguments}W), V < W."
+            )
+
+    def flat(self, term: Term, atoms: list[str]) -> str:
+        """Replace the functions in a term, adding the atoms for their values."""
+        arguments = [self.flat(arg, atoms) for entry in term.pool for arg in entry]
+        if FUNCTIONS.get(term.name) == len(arguments):
+            variable = f"V{next(self.numbers)}"
+            atoms.append(f"value_{term.name}({','.join([*arguments, variable])})")
+            return variable
+        return f"{term.name}({','.join(arguments)})" if arguments else term.name
+
+    def positive(self, literal: Literal) -> list[str]:
+        """Translate a literal without its negation."""
+        atoms: list[str] = []
+        left = self.flat(literal.left, atoms)
+        if literal.right is None:
+            return [*atoms, left]
+        if literal.right.name == "_":
+            return atoms
+        right = self.flat(literal.right, atoms)
+        return [*atoms, f"{left} {literal.relation} {right}"]
+
+    def auxiliary(self, variables: Iterable[str], body: Iterable[str]) -> str:
+        """Add an auxiliary rule and return its head."""
+        names = sorted(variables)
+        atom = f"aux{next(self.numbers)}({','.join(['0', *names])})"
+        domain = [f"d({name})" for name in names]
+        self.rules.append(f"{atom} :- {'; '.join([*domain, *body])}.")
+        return atom
+
+    def lifted(self, literal: Literal) -> str:
+        """Translate a literal into a single one over an auxiliary predicate."""
+        variables = variables_of(literal.left, literal.right)
+        return f"{literal.sign}{self.auxiliary(variables, self.positive(literal))}"
+
+    def literals(self, literal: Literal) -> list[str]:
+        """Translate a literal in a body or condition."""
+        return [self.lifted(literal)] if literal.sign else self.positive(literal)
+
+    def elements(self, term: Term, condition: Literal, atom: str | None = None) -> str:
+        """Translate the elements of an aggregate or choice."""
+        result: list[str] = []
+        for value, literal in product(expand(term), expand(condition)):
+            atoms: list[str] = []
+            text = self.flat(value, atoms)
+            if atom is not None:
+                text = f"{atom}{text})"
+            literals = self.literals(literal)
+            result.append(f"{text} : {', '.join(['d(Z)', *atoms, *literals])}")
+        return "; ".join(result)
+
+    def body_literal(self, node: Any, variables: Sequence[str]) -> list[str]:
+        """Translate a body literal."""
+        if isinstance(node, Literal):
+            return self.literals(node)
+        if isinstance(node, Conditional):
+            return [
+                f"{self.lifted(literal)} : "
+                f"{', '.join(['d(Z)', *self.literals(condition)])}"
+                for literal in expand(node.literal)
+                for condition in expand(node.condition)
+            ]
+        atoms: list[str] = []
+        bound = self.flat(node.bound, atoms)
+        if isinstance(node, SetCount):
+            literal = node.literal
+            names = sorted({"0"} | variables_of(literal.left, literal.right))
+            element = f"{','.join(names)} : d(Z), {self.lifted(literal)}"
+            return [f"#count{{ {element} }} {node.relation} {bound}"]
+        element = self.elements(node.term, node.condition)
+        aggregate = f"#count{{ {element} }} {node.relation} {bound}"
+        if not node.sign:
+            return [*atoms, aggregate]
+        return [f"{node.sign}{self.auxiliary(variables, [*atoms, aggregate])}"]
+
+    def rule(self, variables: Sequence[str], head: Head, body: Sequence[Any]) -> None:
+        """Translate a rule without pools."""
+        literals = [f"d({name})" for name in variables]
+        for node in body:
+            literals.extend(self.body_literal(node, variables))
+        text = ""
+        if head.kind == "atom":
+            assert head.target is not None
+            text = self.flat(head.target, literals)
+        elif head.kind != "constraint":
+            assert head.target is not None
+            arguments = [str(arg) for entry in head.target.pool for arg in entry]
+            atom = f"value_{head.target.name}({''.join(f'{arg},' for arg in arguments)}"
+            if head.value is not None:
+                text = f"{atom}{self.flat(head.value, literals)})"
+            else:
+                assert head.condition is not None
+                variable = Term("Z")
+                if head.kind == "count":
+                    text = f"{atom}N)"
+                    elements = self.elements(variable, head.condition)
+                    literals.append(f"N = #count{{ {elements} }}")
+                else:
+                    bound = head.bound
+                    if head.kind == "some":
+                        bound = " = 1"
+                        elements = self.elements(variable, head.condition)
+                        literals.append(f"#count{{ {elements} }} >= 1")
+                    elements = self.elements(variable, head.condition, atom)
+                    text = f"{{ {elements} }}{bound}"
+        self.rules.append(f"{text} :- {'; '.join(literals)}.")
+
+
+def random_program(seed: int) -> tuple[str, str]:
+    """Return a random program and its translation into plain ASP."""
+    rules = Generator(seed).program()
+    domain = "d(1..2). d(a)."
+    # Terms are only functions if some rule assigns them. These rules never apply.
+    declarations = "f(1) := 1 :- d(0). g := 1 :- d(0). h(1,1) := 1 :- d(0)."
+    return (
+        "\n".join([domain, declarations, *map(str, rules)]),
+        "\n".join([domain, *Translator(rules).rules]),
+    )
