@@ -39,6 +39,23 @@ TheoryAtom = ast.body.BodyTheoryAtom | ast.head.HeadTheoryAtom
 
 _Comparisons = list[ast.literals.LiteralComparison]
 
+#: The theory atoms of clingcon.
+CLINGCON_ATOMS = {
+    SymbolSignature(name, 0)
+    for name in (
+        "diff",
+        "disjoint",
+        "distinct",
+        "dom",
+        "heuristic",
+        "maximize",
+        "minimize",
+        "nsum",
+        "show",
+        "sum",
+    )
+}
+
 
 def theory_atom_signature(atom: TheoryAtom) -> SymbolSignature:
     """Return the name and arity of a theory atom."""
@@ -48,6 +65,18 @@ def theory_atom_signature(atom: TheoryAtom) -> SymbolSignature:
         message = "names of theory atoms cannot be pooled"
         raise RewritingException([SemanticError(atom.location, message)])
     return SymbolSignature(name.name, len(name.pool[0].arguments))
+
+
+def theory_term_signature(term: Any) -> SymbolSignature | None:
+    """Return the name and arity of a theory term, or None if it is not a function."""
+    if isinstance(term, ast.theory.TheoryTermFunction):
+        return SymbolSignature(term.name, len(term.arguments))
+    if (
+        isinstance(term, ast.theory.TheoryTermSymbolic)
+        and term.symbol.type == SymbolType.Function
+    ):
+        return SymbolSignature(term.symbol.name, len(term.symbol.arguments))
+    return None
 
 
 def _is_shown_signature(term: Any) -> bool:
@@ -89,16 +118,7 @@ class TheoryAtomUnnester:
 
     def _is_intensional(self, term: Any) -> bool:
         """Return whether a theory term is an intensional function term."""
-        if isinstance(term, ast.theory.TheoryTermFunction):
-            signature = SymbolSignature(term.name, len(term.arguments))
-        elif (
-            isinstance(term, ast.theory.TheoryTermSymbolic)
-            and term.symbol.type == SymbolType.Function
-        ):
-            signature = SymbolSignature(term.symbol.name, len(term.symbol.arguments))
-        else:
-            return False
-        return signature in self.context.intensional_functions
+        return theory_term_signature(term) in self.context.intensional_functions
 
     def _to_term(self, theory_term: Any) -> ast.terms.Term:
         """

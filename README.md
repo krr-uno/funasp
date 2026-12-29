@@ -154,6 +154,7 @@ funasp accepts the constraints of [clingcon](https://docs.potassco.org/clingcon/
 if its Python package is installed. Functions of funasp can be used in them:
 
 ```prolog
+&int { duration\1 }.                                 % the values are integers
 duration(a) := 3.
 duration(b) := duration(a)+1.
 &dom { 0..20 } = start(T) :- task(T).                % start(a) and start(b) are
@@ -164,7 +165,18 @@ late(T) :- task(T), &sum { start(T) } >= 3.
 
 A term over a function that some rule assigns, like `duration(T)`, stands for the
 value of the function. Any other term, like `start(T)`, is the name of a variable
-of clingcon. Variables always have a value, but functions can be undefined:
+of clingcon.
+
+Functions must be declared as integer functions to be used in a constraint, with a
+statement like `&int { f\1, g\2 }.`:
+
+- Only functions that rules assign need a declaration, and only if they do not just occur
+  in arguments, like `g` in `f(g(X))`, or in conditions. Do not declare variables of
+  clingcon: a declared function that no rule assigns is undefined.
+- The declaration holds for the whole program. Assigning another value to an integer
+  function has no effect: `f(X) := Y :- p(X,Y).` ignores each `Y` that is not an integer.
+
+Variables always have a value, but functions can be undefined:
 
 - In an element with a condition, like `&sum { duration(T)*x(T) : task(T) } <= 9`, the
   elements with an undefined function are left out, as in `#sum`.
