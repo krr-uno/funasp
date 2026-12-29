@@ -70,6 +70,44 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(program):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_some_with_undefined_arguments(self):
+        """``#some`` assigns nothing where an argument is undefined."""
+        show = "#show f\\1. "
+        one = ["f(2)=1", "f(2)=2"]
+        cases = {
+            "d(1;a). f(X+1) := #some{1;2} :- d(X).": one,
+            "d(a). f(X+1) := #some{1;2} :- d(X).": [""],
+            "d(1;a). f(X+1) := #some{ Y : p(X,Y) } :- d(X). p(1,1..2). p(a,3).": one,
+            "d(1;a). f(g(X+1)) := #some{1;2} :- d(X).": ["f(g(2))=1", "f(g(2))=2"],
+            "d(1;2). h(1) := 2. f(h(X)) := #some{1;2} :- d(X).": one,
+            "d(1;2). h(1) := 1. h(2) := a. f(h(X)+1) := #some{1;2} :- d(X).": one,
+            "{ h := 2 }. f(h) := #some{1;2}.": ["", *one],
+            "{ h := 2 }. f(h;3) := #some{1}.": ["f(3)=1", "f(2)=1 f(3)=1"],
+            "d(1;a). f(X+1) := #some{1;2} :- d(X). q :- f(2) = _. :- not q.": one,
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(self.get_models(show + program), expected)
+
+    def test_some_with_unsafe_arguments(self):
+        """The body has to bind the variables in the arguments of ``#some``."""
+        facts = "p(1,1..2). p(2,1..2). "
+        unsafe = [
+            "f(X) := #some{ Y : p(X,Y) }.",
+            "f(X+1) := #some{ Y : p(X,Y) }.",
+            "f(g(X),3) := #some{ Y : p(X,Y) } :- #count{ X : p(X,_) } > 0.",
+        ]
+        for program in unsafe:
+            with self.subTest(program), self.assertRaises(RuntimeError):
+                self.get_models(facts + program)
+        safe = [
+            "f(X) := #some{ Y : p(X,Y) } :- p(X,_).",
+            "f(X) := #some{ Y : p(X,Y) } :- X = 1..2.",
+        ]
+        for program in safe:
+            with self.subTest(program):
+                self.assertEqual(len(self.get_models(facts + program)), 4)
+
     def test_ground_arguments(self):
         """Intensional functions with ground arguments.
 
@@ -557,7 +595,10 @@ class TestEndToEnd(unittest.TestCase):
         """Functions are evaluated in directives as in rules."""
         cases = {
             "show term": ("{ f := 1 }. #show p(f). #show.", ["", "p(1)"]),
-            "show body": ("p(1). f := 1. #show a : p(f). #show b : p(f+1). #show.", ["a"]),
+            "show body": (
+                "p(1). f := 1. #show a : p(f). #show b : p(f+1). #show.",
+                ["a"],
+            ),
             "show body, undefined": (
                 "{ f := 1 }. #show a : f > 0. #show b : not f > 0. #show.",
                 ["a", "b"],
