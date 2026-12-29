@@ -131,7 +131,7 @@ class TestNegatedConditions(unittest.TestCase):
                 "s(f(X)) :- p(X+1) : q(Y).",
                 """
                 s(FUN) :- Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
                 """,
                 ["s(5)"],
             ),
@@ -139,7 +139,7 @@ class TestNegatedConditions(unittest.TestCase):
                 "s(g(f(X))) :- p(X+1) : q(Y).",
                 """
                 s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.
+                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
                 """,
                 ["s(1)"],
             ),
@@ -156,7 +156,7 @@ class TestNegatedConditions(unittest.TestCase):
                 """
                 Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
                 MDF_k(FUN) :- MDF_g(FUN2); Ff(X,FUN); Ff(X,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- q(*); Ff(X,*); Ff(X,*); __A_0=1*X+1.
+                AUX1(X) :- Ff(X,*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["k(5)=1"],
             ),
@@ -181,7 +181,7 @@ class TestNegatedConditions(unittest.TestCase):
                 """
                 #count { 0,s(2): s(2) }.
                 :~ s(2); Ff(X,FUN); p(1*X+1): q(*); AUX1(X): q(*). [FUN]
-                AUX1(X) :- q(*); s(2); Ff(X,*); __A_0=1*X+1.
+                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
                 :~ #false: s(2). [6]
                 """,
                 ["", "s(2)"],
@@ -191,7 +191,7 @@ class TestNegatedConditions(unittest.TestCase):
                 """
                 s(FUN) :- AUX1(N); Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX2(N,X) }.
                 AUX1(N) :- N = #count { Y: q(Y) }.
-                AUX2(N,X) :- p(1*__A_0+0); q(*); Fh(X,N,*); AUX1(N); __A_0=X+N.
+                AUX2(N,X) :- p(1*__A_0+0); Fh(X,N,*); AUX1(N); __A_0=X+N.
                 """,
                 ["s(4)"],
             ),
@@ -225,7 +225,7 @@ class TestNegatedConditions(unittest.TestCase):
                     program.get_rewritten_program() or "",
                 )
                 self.assertIn(
-                    "AUX1(X) :- q(*); Ff(X,*); __A_0=1*X+1.",
+                    "AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.",
                     program.get_rewritten_program() or "",
                 )
 
@@ -399,13 +399,81 @@ class TestNegatedConditions(unittest.TestCase):
             MDF_f(1).
             s(K,M) :- AUX1(K); r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
             AUX1(K) :- K = #count { X: r(X) }.
-            AUX2(K,X) :- q(X); r(Y); AUX1(K); Ff(X,FUN); FUN<K; Y>1.
+            AUX2(K,X) :- q(X); AUX1(K); Ff(X,FUN); FUN<K.
             """,
         )
         self.assertEqual(
             self.models(f"{FACTS} r(1..2). {rule} #show s/2."),
             ["s(2,2)"],
         )
+
+    def test_unrelated_literals(self):
+        """Auxiliary rules only contain literals that restrict their variables."""
+        cases = {
+            "join over other variables": (
+                "a(X) :- t(X), e(U,V), e(V,U), 0 < U, b, not p(X..X+1).",
+                """
+                a(X) :- t(X); e(U,V); e(V,U); b; 0<U; not AUX1(X).
+                AUX1(X) :- t(X); p(Y): Y=X..X+1; __A_1=X..X+1; __A_0=(1*__A_1+0,).
+                """,
+            ),
+            "atoms over the same variable": (
+                "a(X) :- t(X), e(X,U), U < 5, X < 9, e(U,V), not p(X..X+1).",
+                """
+                a(X) :- t(X); e(X,U); e(U,*); U<5; X<9; not AUX1(X).
+                AUX1(X) :- t(X); e(X,U); p(Y): Y=X..X+1, Y<=9; U<5; X<9; __A_1=X..X+1; __A_0=(1*__A_1+0,); __A_1<=9.
+                """,
+            ),
+            "bound by equations": (
+                "a(X) :- X = U*2, U = V*2, t(V), t(W), not p(X..X+1).",
+                """
+                a(4*V+0) :- t(V); t(*); not AUX1(4*V+0).
+                AUX1(4*V+0) :- t(V); p(Y): Y=4*V..4*V+1; __A_1=4*V..4*V+1; __A_0=(1*__A_1+0,).
+                """,
+            ),
+            "aggregate over a bound variable": (
+                "a(X) :- t(X), X = #count{ Y : q(Y) }, not p(X..X+1).",
+                """
+                a(X) :- t(X); X = #count { Y: q(Y) }; not AUX1(X).
+                AUX1(X) :- t(X); p(Y): Y=X..X+1; __A_1=X..X+1; __A_0=(1*__A_1+0,).
+                """,
+            ),
+        }
+        for name, (program, rewritten) in cases.items():
+            with self.subTest(name):
+                self.library = Library()  # Restart the numbering of AUX.
+                self.assertRewritten(program, rewritten)
+
+    def test_arithmetic_in_binding_literals(self):
+        """Literals bind the variables of their arithmetic terms only as in clingo."""
+        facts = "t(1..9). c(1..3). b(1..3). u(3,4). p(3). f(1) := 2. f(2) := 3. "
+        cases = {
+            "t(X+1)": [0, 1, 2, 4, 5, 6, 7, 8],
+            "t(-X), X < -7": [-9, -8],
+            "t(7-2*X)": [1, 2, -1, 0],
+            "t(X*Y), c(X), b(Y)": [1, 2],
+            "t(X+Y), c(X), b(Y)": [1, 2],
+            "t(X), t(X*Y), b(Y), X < 6": [1, 2, 4, 5],
+            "t(X), t(Y..X), b(Y), X < 6": [1, 2, 4, 5],
+            "t(X), t(f(Y)+X), b(Y), X < 6": [1, 2, 4, 5],
+            "t(|X|), c(X)": [1, 2],
+            "t(~X+9), c(X)": [1, 2],
+            "t(0*X+1), c(X)": [1, 2],
+            "t(X-X+1), c(X)": [1, 2],
+            "t(X+a), c(X)": [],
+            "u(Y,X+V), V = 2": [2],
+            "u(Y,Z+V), V = 2, X = Z-1": [1],
+            "X = Y*Z, b(Y), c(Z), X < 6": [1, 2, 4],
+            "X = 1..Y, b(Y)": [1, 2],
+        }
+        for body, expected in cases.items():
+            with self.subTest(body):
+                program = f"{facts} a(X) :- {body}, not p(X..3). #show a/1."
+                atoms = [f"a({value})" for value in expected]
+                self.assertEqual(
+                    [sorted(model.split()) for model in self.models(program)],
+                    [sorted(atoms)],
+                )
 
     def test_assigned_by_lifted_aggregate(self):
         """The assigning aggregate may have negated conditions over functions too."""

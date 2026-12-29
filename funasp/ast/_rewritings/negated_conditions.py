@@ -175,6 +175,50 @@ def _is_negated_with_several_values(literal: ast.literals.Literal) -> bool:
     return literal.sign == ast.literals.Sign.Single and has_several_values(literal)
 
 
+def _coefficients(term: AST) -> tuple[dict[str, int], int] | None:
+    """Return the coefficients and the constant of a linear term like ``2*X+1``."""
+    if isinstance(term, ast.terms.TermVariable):
+        return {term.name: 1}, 0
+    if isinstance(term, ast.terms.TermSymbolic):
+        if term.symbol.type != symbol.SymbolType.Number:
+            return None
+        return {}, term.symbol.number
+    if isinstance(term, ast.terms.TermUnaryOperation):
+        right = _coefficients(term.right)
+        if right is None or term.operator_type != ast.terms.UnaryOperator.Minus:
+            return None
+        return {name: -value for name, value in right[0].items()}, -right[1]
+    if not isinstance(term, ast.terms.TermBinaryOperation):
+        return None
+    left, right = _coefficients(term.left), _coefficients(term.right)
+    if left is None or right is None:
+        return None
+    operator = term.operator_type
+    if operator == ast.terms.BinaryOperator.Multiplication:
+        if left[0] and right[0]:
+            return None
+        names, factor = (left[0], right[1]) if left[0] else (right[0], left[1])
+        return {n: v * factor for n, v in names.items()}, left[1] * right[1]
+    if operator == ast.terms.BinaryOperator.Plus:
+        sign = 1
+    elif operator == ast.terms.BinaryOperator.Minus:
+        sign = -1
+    else:
+        return None
+    result = dict(left[0])
+    for name, value in right[0].items():
+        result[name] = result.get(name, 0) + sign * value
+    return result, left[1] + sign * right[1]
+
+
+def _linear_variables(term: AST) -> set[str]:
+    """Return the variable that the value of an arithmetic term like ``X+1`` binds."""
+    coefficients = _coefficients(term)
+    if coefficients is None or len(coefficients[0]) != 1:
+        return set()
+    return {name for name, value in coefficients[0].items() if value} - {"_"}
+
+
 def is_positive(
     literal: ast.body.BodyLiteral,
 ) -> TypeIs[ast.body.BodySimpleLiteral]:
@@ -309,12 +353,16 @@ class ConditionLifter:
             )
         )
 
-    def bound_variables(self, node: AST) -> set[str]:
+    def bound_variables(
+        self, node: AST, *, is_value: bool = False, linear: bool = False
+    ) -> set[str]:
         """
         Return variables that are surely bound by a positive occurrence of the literal.
 
         These are the ones that occur as arguments of the atom or of an
-        intensional function, but not only within arithmetic terms.
+        intensional function, but not only within arithmetic terms. With ``linear``,
+        terms like ``X+1`` bind their variable as well, as in clingo. With
+        ``is_value``, the node is a term whose value is known.
         """
         bound: set[str] = set()
 
@@ -333,10 +381,12 @@ class ConditionLifter:
                 node,
                 ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.ArgumentTuple,
             ):
+                if binding and linear:
+                    bound.update(_linear_variables(node))
                 binding = False
             node.visit(visit, binding)
 
-        visit(node, False)
+        visit(node, is_value)
         return bound
 
     def _function_equations(
@@ -490,32 +540,53 @@ class ConditionLifter:
         )
 
     def _closure(
-        self, literals: Iterable[ast.literals.Literal], bound: set[str]
+        self,
+        literals: Iterable[ast.literals.Literal],
+        bound: set[str],
+        *,
+        is_exact: bool = True,
     ) -> set[str]:
-        """Return the variables bound by positive literals together with the given ones."""
+        """
+        Return the variables bound by positive literals together with the given ones.
+
+        If the result is not exact, atoms like ``p(X*Y)`` and equations like
+        ``Z = X*Y`` with ``Z`` bound also bind ``X`` and ``Y``.
+        """
         bound = set(bound)
-        equations: list[tuple[set[str], set[str]]] = []
+        # For each side, the variables that it needs and the ones that it binds.
+        equations: list[tuple[tuple[set[str], set[str]], ...]] = []
+
+        def side(term: Any) -> tuple[set[str], set[str]]:
+            if self._is_intensional(term):
+                # The value of a function is bound even if it has no variables.
+                return set(), set()
+            variables = _variables([term])
+            if not is_exact:
+                return variables, variables
+            return variables, self.bound_variables(term, is_value=True, linear=True)
+
         for literal in literals:
             if not isinstance(literal, ast.literals.LiteralComparison):
-                bound |= _variables([literal])
+                bound |= (
+                    self.bound_variables(literal, linear=True)
+                    if is_exact
+                    else _variables([literal])
+                )
                 continue
-            bound |= self.bound_variables(literal)
+            bound |= self.bound_variables(literal, linear=True)
             left: Any = literal.left
             for guard in literal.right:
                 if guard.relation == ast.literals.Relation.Equal:
-                    sides = (
-                        # The value of a function is bound even if it has no variables.
-                        set() if self._is_intensional(term) else _variables([term])
-                        for term in (left, guard.term)
-                    )
-                    equations.append((next(sides), next(sides)))
+                    equations.append((side(left), side(guard.term)))
                 left = guard.term
         # An equation like ``X = Y+1`` binds the variables of one side if the ones
         # of the other are bound.
         for _ in equations:
             for first, second in equations:
-                if first <= bound or second <= bound:
-                    bound |= first | second
+                if first[0] <= bound:
+                    bound |= second[1]
+                if second[0] <= bound:
+                    bound |= first[1]
         return bound
 
     def _guard_variables(self, literal: _Aggregate) -> set[str]:
@@ -549,67 +620,140 @@ class ConditionLifter:
         body: _Body,
     ) -> list[ast.body.BodyLiteral]:
         """
-        Return the surrounding positive literals, which bind the literal's variables.
+        Return surrounding positive literals that bind the literal's variables.
 
-        Comparisons and aggregates over variables that remain unbound are left out.
-        These are variables assigned by the aggregate that the literal is in, as in
-        ``X = #count{ Y : q(Y), not p(Y+1) }, X < 5``.
+        These are the atoms over the variables of the literal. If they do not bind
+        all of them, equations and aggregates are added that do, together with the
+        atoms over their variables. The other literals of the rule are not needed: the
+        auxiliary atom only matters if they hold. Comparisons restrict the auxiliary
+        rule further if the selected literals bind their variables.
+
+        If this does not surely bind all variables, all positive literals are
+        returned. For example, clingo binds ``Z`` in ``p(Z+V), V = 2``. Some variables
+        may still remain unbound. These are variables assigned by the aggregate that
+        the literal is in, as in ``X = #count{ Y : q(Y), not p(Y+1) }, X < 5``.
         """
-        local = [lit for lit in condition if lit.sign == ast.literals.Sign.NoSign]
-        result: list[ast.body.BodyLiteral] = [
-            ast.body.BodySimpleLiteral(self.library, lit) for lit in local
+        positive = [
+            lit
+            for lit in [
+                *condition,
+                *(lit.literal for lit in body if is_positive(lit)),
+            ]
+            if lit.sign == ast.literals.Sign.NoSign
         ]
-        positive = [lit for lit in body if is_positive(lit)]
-        used = _variables([literal, *local])
-        atoms = [*local, *(lit.literal for lit in positive)]
-        bound = self._closure(atoms, set[str]().union(*map(assigned_variables, body)))
+        selection = self._select_literals(literal, positive, body, is_exact=True)
+        if selection is None:
+            selection = self._select_literals(literal, positive, body, is_exact=False)
+        assert selection is not None
+        chosen, assignments = selection
+        return [
+            *(ast.body.BodySimpleLiteral(self.library, lit) for lit in chosen),
+            *map(self._extract, assignments),
+        ]
+
+    def _select_literals(
+        self,
+        literal: ast.literals.Literal | _BodyAtom,
+        positive: Sequence[ast.literals.Literal],
+        body: _Body,
+        *,
+        is_exact: bool,
+    ) -> tuple[list[ast.literals.Literal], list[_Aggregate]] | None:
+        """
+        Select literals and aggregates that bind the variables of the literal.
+
+        If the selection has to be exact, only the literals that are needed are
+        selected, and the result is ``None`` if some variable may remain unbound.
+        """
+        comparisons = [
+            lit for lit in positive if isinstance(lit, ast.literals.LiteralComparison)
+        ]
+        atoms = [
+            lit
+            for lit in positive
+            if not isinstance(lit, ast.literals.LiteralComparison)
+        ]
+        candidates = [*comparisons, *self.equations]
         aggregates = [
             (lit, self._guard_variables(lit))
             for lit in body
             if isinstance(lit, _Aggregate) and id(lit) not in self.extracting
         ]
-        equations = list(self.equations)
-        relevant = used | _variables(positive)
-        candidates: list[tuple[_Aggregate, set[str]]] = []
+        needed = _variables([literal])
+        own: set[str] = set()
+        if isinstance(literal, _BodyAtom):
+            # The other variables are local to the elements.
+            needed &= self.global_names
+            # An aggregate that gets its own rule binds the variables it assigns.
+            own = assigned_variables(literal) - _variables(literal.elements)
+        assumed = set(own)
+        if not is_exact:
+            needed |= _variables(positive)
+            assumed = assumed.union(*map(assigned_variables, body))
+        equations: list[ast.literals.Literal] = []
+        selected: list[tuple[_Aggregate, set[str]]] = []
         # Variables may be bound in several steps, as ``X`` in
         # ``Z = #count{ Y : q(Y) }, X = #sum{ Y : q(Y), Y < Z }``.
         while True:
+            relevant = [
+                lit for lit in atoms if not is_exact or _variables([lit]) & needed
+            ]
+            bound = self._closure(
+                [*relevant, *equations],
+                assumed.union(*(names for _, names in selected)),
+                is_exact=is_exact,
+            )
+            # Atoms like ``p(X*Y)`` do not bind their variables.
+            unbound = _variables([*relevant, *equations]) - bound - needed
+            if unbound:
+                needed |= unbound
+                continue
+            missing = needed - bound
             new_equations = [
-                equation
-                for equation in equations
-                if _variables([equation]) & (relevant - bound)
+                lit
+                for lit in candidates
+                if lit not in equations
+                and self._may_bind(lit, missing, is_exact=is_exact)
             ]
             new_aggregates = [
-                (lit, names) for lit, names in aggregates if names & relevant
+                entry
+                for entry in aggregates
+                if entry not in selected
+                and entry[1] & (missing if is_exact else needed)
             ]
             if not new_equations and not new_aggregates:
                 break
-            for equation in new_equations:
-                equations.remove(equation)
-                positive.append(ast.body.BodySimpleLiteral(self.library, equation))
-                relevant |= _variables([equation])
-                atoms.append(equation)
-                bound = self._closure(atoms, bound)
-            for entry in new_aggregates:
-                aggregates.remove(entry)
-                candidates.append(entry)
-                relevant |= _variables([entry[0]]) & self.global_names
-        bound = self._closure(atoms, set())
+            equations.extend(new_equations)
+            selected.extend(new_aggregates)
+            needed |= _variables(new_equations)
+            needed |= _variables(lit for lit, _ in new_aggregates) & self.global_names
+        literals = [*relevant, *equations]
+        bound = self._closure(literals, own, is_exact=is_exact)
         assignments: list[_Aggregate] = []
-        for _ in range(len(candidates)):
-            for entry in candidates:
-                aggregate, names = entry
-                needed = _variables(aggregate.elements) & self.global_names
-                if aggregate not in assignments and needed <= bound:
+        for _ in range(len(selected)):
+            for aggregate, names in selected:
+                variables = _variables(aggregate.elements) & self.global_names
+                if aggregate not in assignments and variables <= bound:
                     assignments.append(aggregate)
-                    bound = self._closure(atoms, bound | names)
-        positive = [
-            lit
-            for lit in positive
-            if not isinstance(lit.literal, ast.literals.LiteralComparison)
-            or _variables([lit]) <= bound
+                    bound = self._closure(literals, bound | names, is_exact=is_exact)
+        if is_exact and not needed <= bound:
+            return None
+        chosen = [
+            *relevant,
+            *(lit for lit in comparisons if _variables([lit])),
+            *(lit for lit in self.equations if lit in equations),
         ]
-        return [*result, *positive, *map(self._extract, assignments)]
+        return [lit for lit in chosen if _variables([lit]) <= bound], assignments
+
+    def _may_bind(
+        self, literal: ast.literals.Literal, variables: set[str], *, is_exact: bool
+    ) -> bool:
+        """Return whether a comparison binds one of the variables, given its others."""
+        names = _variables([literal])
+        return any(
+            name in self._closure([literal], names - {name}, is_exact=is_exact)
+            for name in names & variables
+        )
 
     def _extract(self, aggregate: _Aggregate) -> ast.body.BodySimpleLiteral:
         """
