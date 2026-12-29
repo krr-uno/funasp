@@ -66,8 +66,9 @@ only matters where ``f(X)`` is defined. For variables that are not bound otherwi
 such an equation ``f(X) = FUN`` is added.
 """
 
+from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence, TypeIs
+from typing import Any, Iterable, Mapping, Sequence, TypeIs
 
 from clingo_funasp import ast, symbol
 from clingo_funasp.core import Library
@@ -317,6 +318,9 @@ class ConditionLifter:
         self.extracted: dict[int, ast.body.BodySimpleLiteral] = {}
         self.rewritten: dict[int, _Aggregate] = {}
         self.extracting: set[int] = set()
+        self.statement: ast.statements.Statement | None = None
+        # The atoms that replace several literals of the body, by their identities.
+        self.joined: dict[frozenset[int], ast.body.BodySimpleLiteral] = {}
 
     def _is_intensional(self, node: AST) -> bool:
         """Return whether the node is a term over an intensional function."""
@@ -652,22 +656,108 @@ class ConditionLifter:
         may still remain unbound. These are variables assigned by the aggregate that
         the literal is in, as in ``X = #count{ Y : q(Y), not p(Y+1) }, X < 5``.
         """
-        positive = [
-            lit
-            for lit in [
-                *condition,
-                *(lit.literal for lit in body if is_positive(lit)),
-            ]
-            if lit.sign == ast.literals.Sign.NoSign
-        ]
+        positive = [lit for lit in condition if lit.sign == ast.literals.Sign.NoSign]
+        # The body literals of the literals that are not in the condition.
+        sources: dict[int, ast.body.BodySimpleLiteral] = {}
+        for body_literal in filter(is_positive, body):
+            lit = body_literal.literal
+            positive.append(lit)
+            sources[id(lit)] = body_literal
         selection = self._select_literals(literal, positive, body, is_exact=True)
         if selection is None:
             selection = self._select_literals(literal, positive, body, is_exact=False)
         assert selection is not None
         chosen, assignments = selection
+        joined, atom = self._join(
+            [lit for lit in chosen if id(lit) in sources], sources
+        )
         return [
-            *(ast.body.BodySimpleLiteral(self.library, lit) for lit in chosen),
+            *(
+                ast.body.BodySimpleLiteral(self.library, lit)
+                for lit in chosen
+                if id(lit) not in joined
+            ),
+            *atom,
             *map(self._extract, assignments),
+        ]
+
+    def _join(
+        self,
+        literals: list[ast.literals.Literal],
+        sources: Mapping[int, ast.body.BodySimpleLiteral],
+    ) -> tuple[set[int], list[ast.body.BodySimpleLiteral]]:
+        """
+        Return an auxiliary atom for literals of the body that would be copied.
+
+        For ``e(X,Y), g(Y,Z)``, this is ``AUXi(X,Z)`` with the rule
+        ``AUXi(X,Z) :- e(X,Y), g(Y,Z).`` if ``Y`` does not occur elsewhere. The atom
+        also replaces the literals in the statement, so that they are joined only
+        once. This pays off if a shared variable is left out or if there are at least three
+        literals besides comparisons. Otherwise, the literals are copied.
+
+        The result also contains the identities of the literals that are replaced.
+        """
+        # Whether an assigned function may be defined must not depend on the values of
+        # other functions, so that literals with functions stay in the statement.
+        literals = [lit for lit in literals if not self._has_function(lit)]
+        # Atoms like ``p(X*Y)`` and equations stay as well, since clingo solves
+        # equations to see which variables are bound.
+        atoms = [
+            lit
+            for lit in literals
+            if not isinstance(lit, ast.literals.LiteralComparison)
+            and _variables([lit]) <= self.bound_variables(lit, linear=True)
+        ]
+        bound = _variables(atoms)
+        literals = [
+            lit
+            for lit in literals
+            if lit in atoms
+            or isinstance(lit, ast.literals.LiteralComparison)
+            and all(g.relation != ast.literals.Relation.Equal for g in lit.right)
+            and _variables([lit]) <= bound
+        ]
+        count = len(atoms)
+        if count < 2:
+            return set(), []
+        replaced = [sources[id(lit)] for lit in literals]
+        key = frozenset(map(id, replaced))
+        # An atom for more literals, which another literal needs, is used as well.
+        for other, atom in self.joined.items():
+            if key <= other:
+                return set(map(id, literals)), [atom]
+            if key & other and not other < key:
+                return set(), []
+        assert isinstance(self.statement, StatementWithBody)
+        others = [lit for lit in self.body if id(lit) not in key]
+        outside = _variables([self.statement.update(self.library, body=others)])
+        outside |= _variables(self.equations)
+        variables = _variables(literals)
+        # Clingo itself leaves out variables that occur in a single literal.
+        occurrences = Counter(name for lit in literals for name in _variables([lit]))
+        shared = {name for name, number in occurrences.items() if number > 1}
+        if count < 3 and shared <= outside:
+            return set(), []
+        atom = ast.body.BodySimpleLiteral(
+            self.library,
+            self._add_rule(literals[0].location, variables & outside, replaced),
+        )
+        self.joined[key] = atom
+        return set(map(id, literals)), [atom]
+
+    def _replace_joined(
+        self, body: _Body, new_body: _Body
+    ) -> list[ast.body.BodyLiteral]:
+        """Replace joined literals in the rewritten body by their auxiliary atoms."""
+        atoms = {
+            key: atom
+            for key, atom in self.joined.items()
+            if not any(key < other for other in self.joined)
+        }
+        replaced = frozenset[int]().union(*atoms)
+        return [
+            *atoms.values(),
+            *(new for old, new in zip(body, new_body) if id(old) not in replaced),
         ]
 
     def _select_literals(
@@ -1086,7 +1176,10 @@ class ConditionLifter:
             self.extracted,
             self.rewritten,
             self.extracting,
+            self.statement,
+            self.joined,
         )
+        self.statement, self.joined = statement, {}
         self.equations = self._function_equations(statement)
         self.global_names = global_variables(statement) | _variables(self.equations)
         self.body = body = list(statement.body)
@@ -1113,8 +1206,12 @@ class ConditionLifter:
         new_body = [
             self.extracted.get(id(literal), new) for literal, new in zip(body, new_body)
         ]
-        if definedness or any(new is not old for new, old in zip(new_body, body)):
-            update["body"] = [*new_body, *definedness]
+        if (
+            definedness
+            or self.joined
+            or any(new is not old for new, old in zip(new_body, body))
+        ):
+            update["body"] = [*self._replace_joined(body, new_body), *definedness]
         (
             self.equations,
             self.global_names,
@@ -1122,6 +1219,8 @@ class ConditionLifter:
             self.extracted,
             self.rewritten,
             self.extracting,
+            self.statement,
+            self.joined,
         ) = outer
         return statement.update(self.library, **update) if update else statement
 
