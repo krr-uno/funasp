@@ -26,6 +26,11 @@ With ``X+1`` in the choice, an undefined argument would remove the elements of t
 but not the rule, which requires one of them. Then, there would be no answer set. The
 same applies to intensional functions like in ``f(g(X)) := #some{ ... }``. A choice over
 ``Ff(1..2,v)`` would range over both functions and select a value for only one of them.
+
+Variables that only occur in the function and in aggregates, like ``X`` in
+``f(X) := #some{ Y : p(X,Y) }.``, are unsafe. In the choice, they would be local to its
+elements, so that it would select one value for all functions together. The equation
+``X = X`` in the body makes them global, so that clingo reports them.
 """
 
 from typing import Sequence
@@ -36,6 +41,7 @@ from funasp.ast import PARSER_PREFIX, SOME_MARKER
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
+from funasp.ast._rewritings.negated_conditions import global_variables
 from funasp.util.ast import FreshVariableGenerator, is_total, make_equation
 
 #: The prefix the parser generates for ``#some`` assignments.
@@ -208,6 +214,14 @@ def bind_some_arguments(
         entry = ast.terms.ArgumentTuple(library, [*bound, value])
         literal = literal.update(library, atom=atom.update(library, pool=[entry]))
         elements.append(element.update(library, literal=literal))
+    # Variables of the function are global. If they only occurred in the choice and in
+    # aggregates of the body, clingo would consider them local.
+    extended = statement.update(library, body=[*equations, *statement.body])
+    variables = set[str]().union(*map(collect_variables, bound or ()))
+    for name in sorted(variables - global_variables(extended) - {"_"}):
+        variable = ast.terms.TermVariable(library, head.location, name)
+        equation = make_equation(library, head.location, variable, variable)
+        equations.append(ast.body.BodySimpleLiteral(library, equation))
     if not equations:
         return [statement]
     return [

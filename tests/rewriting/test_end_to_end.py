@@ -88,6 +88,25 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(program):
                 self.assertCountEqual(self.get_models(show + program), expected)
 
+    def test_some_with_unsafe_arguments(self):
+        """The body has to bind the variables in the arguments of ``#some``."""
+        facts = "p(1,1..2). p(2,1..2). "
+        unsafe = [
+            "f(X) := #some{ Y : p(X,Y) }.",
+            "f(X+1) := #some{ Y : p(X,Y) }.",
+            "f(g(X),3) := #some{ Y : p(X,Y) } :- #count{ X : p(X,_) } > 0.",
+        ]
+        for program in unsafe:
+            with self.subTest(program), self.assertRaises(RuntimeError):
+                self.get_models(facts + program)
+        safe = [
+            "f(X) := #some{ Y : p(X,Y) } :- p(X,_).",
+            "f(X) := #some{ Y : p(X,Y) } :- X = 1..2.",
+        ]
+        for program in safe:
+            with self.subTest(program):
+                self.assertEqual(len(self.get_models(facts + program)), 4)
+
     def test_ground_arguments(self):
         """Intensional functions with ground arguments.
 

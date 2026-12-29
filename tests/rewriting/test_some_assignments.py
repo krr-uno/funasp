@@ -90,6 +90,9 @@ class TestRewriteSomeAssignments(unittest.TestCase):
                 "{ Ff(ARG,ARG2,a) } = 1 :- "
                 "ARG=h(X); ARG2=(c,d); #count { a } >= 1; p(X)."
             ],
+            "f(X) := #some{Y : p(X,Y)}.": [
+                "{ Ff(X,Y): p(X,Y) } = 1 :- X=X; #count { Y: p(X,Y) } >= 1."
+            ],
             "f(g(X),(X,d),1) := #some{a} :- p(X).": [
                 "{ Ff(g(X),(X,d),1,a) } = 1 :- #count { a } >= 1; p(X)."
             ],
