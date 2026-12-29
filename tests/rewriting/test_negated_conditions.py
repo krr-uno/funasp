@@ -189,9 +189,9 @@ class TestNegatedConditions(unittest.TestCase):
             "variable assigned by an aggregate": (
                 "s(h(X,N)) :- N = #count{ Y : q(Y) }, 0 = #count{ Y : q(Y), not p(X+N) }.",
                 """
-                s(FUN) :- N = #count { Y: q(Y) }; Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX2(N,X) }.
-                AUX1(N,X) :- Fh(X,N,*); N = #count { Y: q(Y) }.
-                AUX2(N,X) :- p(1*__A_0+0); q(*); AUX1(N,X); __A_0=X+N.
+                s(FUN) :- AUX1(N); Fh(X,N,FUN); 0 = #count { Y: q(Y), not AUX2(N,X) }.
+                AUX1(N) :- N = #count { Y: q(Y) }.
+                AUX2(N,X) :- p(1*__A_0+0); q(*); Fh(X,N,*); AUX1(N); __A_0=X+N.
                 """,
                 ["s(4)"],
             ),
@@ -397,9 +397,9 @@ class TestNegatedConditions(unittest.TestCase):
             """
             Ff(1,1).
             MDF_f(1).
-            s(K,M) :- K = #count { X: r(X) }; r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
-            AUX1(K) :- r(Y); K = #count { X: r(X) }; Y>1.
-            AUX2(K,X) :- q(X); AUX1(K); Ff(X,FUN); FUN<K.
+            s(K,M) :- AUX1(K); r(Y); Y>1; M = #count { X: q(X), not AUX2(K,X) }.
+            AUX1(K) :- K = #count { X: r(X) }.
+            AUX2(K,X) :- q(X); r(Y); AUX1(K); Ff(X,FUN); FUN<K; Y>1.
             """,
         )
         self.assertEqual(

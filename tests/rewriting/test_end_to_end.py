@@ -472,6 +472,47 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
 
+    def test_aggregates_are_grounded_once(self):
+        """An auxiliary atom replaces an aggregate that binds a negated literal."""
+        unknown = "X = #count{ Y : q(Y), not p(f(Y)) }"
+        cases = {
+            "two literals": "a(X) :- X = #count{ Y : q(Y) }, not p(X..3), not p(X+5..9).",
+            "aggregate first": f"a(X) :- {unknown}, not p(X..3).",
+            "aggregate last": f"a(X) :- not p(X..3), {unknown}.",
+        }
+        for name, program in cases.items():
+            with self.subTest(name):
+                control = Control(self.library, ["0"])
+                control.parse_string(
+                    "p(3). p(9). q(1..2). f(1) := 9. f(2) := 4. " + program
+                )
+                rewritten = control.get_rewritten_program()
+                self.assertEqual(rewritten.count("X = #count"), 1, rewritten)
+                self.assertEqual(rewritten.count("Ff(Y,FUN)"), int("f(Y)" in program))
+
+    def test_recursive_sums_with_auxiliary_atoms(self):
+        """Recursive sums keep their answer sets if an auxiliary atom replaces them."""
+        rule = "f(1) := X :- X = #sum{{ {}, Y : q(Y), f(Y) = _ }}, not p(X..1)."
+        cases = {
+            # The sum is 0 without f(1), but not with it.
+            "negative weight": (rule.format("-1"), []),
+            "value as a weight": (rule.format("f(Y)"), ["f(1)=0"]),
+            "supported by itself": (
+                rule.format("-1") + " { f(2) := 1 }.",
+                [],
+            ),
+            "not recursive": (
+                "g := X :- X = #sum{ -1,Y : q(Y), f(Y) = _ }, not p(X..1). "
+                "{ f(2) := 1 }.",
+                ["g=0", "f(2)=1 g=-1"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                facts = "p(3). q(1..2). #show f\\1. #show g\\0. "
+                models = self.get_models(facts + program)
+                self.assertCountEqual(models, expected)
+
     def test_negated_literals_do_not_copy_rules(self):
         """The number of rules is linear in the number of negated intervals and pools."""
         for literal in (

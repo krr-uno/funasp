@@ -267,6 +267,12 @@ class ConditionLifter:
         self.auxiliary: list[ast.statements.Statement] = []
         self.equations: list[ast.literals.LiteralComparison] = []
         self.global_names: set[str] = set()
+        self.body: _Body = []
+        # Aggregates of the body by identity: the atoms that replace them, their
+        # rewritten versions, and the ones for which a rule is being built.
+        self.extracted: dict[int, ast.body.BodySimpleLiteral] = {}
+        self.rewritten: dict[int, _Aggregate] = {}
+        self.extracting: set[int] = set()
 
     def _is_intensional(self, node: AST) -> bool:
         """Return whether the node is a term over an intensional function."""
@@ -579,7 +585,7 @@ class ConditionLifter:
         aggregates = [
             (lit, self._guard_variables(lit))
             for lit in body
-            if isinstance(lit, _Aggregate)
+            if isinstance(lit, _Aggregate) and id(lit) not in self.extracting
         ]
         equations = list(self.equations)
         relevant = used | _variables(positive)
@@ -608,15 +614,13 @@ class ConditionLifter:
                 candidates.append(entry)
                 relevant |= _variables([entry[0]]) & self.global_names
         bound = self._closure(atoms, set())
-        assignments: list[ast.body.BodyLiteral] = []
-        provided: set[str] = set()
+        assignments: list[_Aggregate] = []
         for _ in range(len(candidates)):
             for entry in candidates:
                 aggregate, names = entry
                 needed = _variables(aggregate.elements) & self.global_names
                 if aggregate not in assignments and needed <= bound:
                     assignments.append(aggregate)
-                    provided |= names
                     bound = self._closure(atoms, bound | names)
         positive = [
             lit
@@ -624,15 +628,33 @@ class ConditionLifter:
             if not isinstance(lit.literal, ast.literals.LiteralComparison)
             or _variables([lit]) <= bound
         ]
-        if not assignments:
-            return result + positive
-        # Local variables of these aggregates may have the same name as local
-        # variables of the condition. A separate rule keeps them apart.
-        provided |= _variables(positive)
-        atom = self._add_rule(
-            literal.location, used & provided, [*positive, *assignments]
-        )
-        return [*result, ast.body.BodySimpleLiteral(self.library, atom)]
+        return [*result, *positive, *map(self._extract, assignments)]
+
+    def _extract(self, aggregate: _Aggregate) -> ast.body.BodySimpleLiteral:
+        """
+        Return an auxiliary atom for an aggregate of the body that binds variables.
+
+        For ``N = #count{...}``, this is ``AUXi(N)`` with the rule
+        ``AUXi(N) :- N = #count{...}.`` The atom also replaces the aggregate in the
+        statement, so that the aggregate is grounded only once.
+        """
+        key = id(aggregate)
+        if key not in self.extracted:
+            self.extracting.add(key)
+            variables = _variables([aggregate]) & self.global_names
+            assigned = assigned_variables(aggregate) - _variables(aggregate.elements)
+            binding: list[ast.body.BodyLiteral] = []
+            if not variables <= assigned:
+                others = [literal for literal in self.body if literal is not aggregate]
+                binding = self._binding_literals(aggregate, [], others)
+            atom = self._add_rule(
+                aggregate.location,
+                variables,
+                [*binding, self.rewritten.get(key, aggregate)],
+            )
+            self.extracted[key] = ast.body.BodySimpleLiteral(self.library, atom)
+            self.extracting.remove(key)
+        return self.extracted[key]
 
     def _for_all_values(
         self,
@@ -919,28 +941,50 @@ class ConditionLifter:
             return rewritten
         if not isinstance(statement, StatementWithBody):
             return statement
-        outer = self.equations, self.global_names
+        outer = (
+            self.equations,
+            self.global_names,
+            self.body,
+            self.extracted,
+            self.rewritten,
+            self.extracting,
+        )
         self.equations = self._function_equations(statement)
         self.global_names = global_variables(statement) | _variables(self.equations)
-        body = list(statement.body)
+        self.body = body = list(statement.body)
+        self.extracted, self.rewritten, self.extracting = {}, {}, set()
         update: dict[str, Any] = {}
-        new_body: list[ast.body.BodyLiteral] = []
+        new_body = list(body)
         definedness: list[ast.body.BodyLiteral] = []
         for i, literal in enumerate(body):
             others = [*body[:i], *body[i + 1 :]]
-            if self._is_negated_aggregate(literal):
-                new_body.append(self._lift_aggregate(literal, others))
+            if id(literal) in self.extracted:
                 continue
-            new_body.append(self._rewrite_node(literal, others))
-            if isinstance(new_body[-1], ast.body.BodyConditionalLiteral):
-                definedness.extend(self._definedness_literals(new_body[-1], others))
-        if definedness or any(new is not old for new, old in zip(new_body, body)):
-            update["body"] = [*new_body, *definedness]
+            if self._is_negated_aggregate(literal):
+                new_body[i] = self._lift_aggregate(literal, others)
+                continue
+            new_body[i] = new = self._rewrite_node(literal, others)
+            if isinstance(new, _Aggregate):
+                self.rewritten[id(literal)] = new
+            if isinstance(new, ast.body.BodyConditionalLiteral):
+                definedness.extend(self._definedness_literals(new, others))
         if isinstance(statement, ast.statements.StatementRule):
             head = self._rewrite_node(statement.head, body)
             if head is not statement.head:
                 update["head"] = head
-        self.equations, self.global_names = outer
+        new_body = [
+            self.extracted.get(id(literal), new) for literal, new in zip(body, new_body)
+        ]
+        if definedness or any(new is not old for new, old in zip(new_body, body)):
+            update["body"] = [*new_body, *definedness]
+        (
+            self.equations,
+            self.global_names,
+            self.body,
+            self.extracted,
+            self.rewritten,
+            self.extracting,
+        ) = outer
         return statement.update(self.library, **update) if update else statement
 
 

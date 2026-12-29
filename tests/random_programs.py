@@ -82,17 +82,28 @@ class Conditional:
 
 @dataclass(frozen=True)
 class Count:
-    """An aggregate ``#count{ term : d(Z), condition } relation bound``."""
+    """
+    An aggregate ``#count{ term : d(Z), condition } relation bound``.
+
+    In a sum, the term is the weight and ``Z`` is added to the tuple.
+    """
 
     sign: str
     term: Term
     condition: Literal
     relation: str
     bound: Term
+    function: str = "#count"
+
+    @property
+    def suffix(self) -> str:
+        """Return the rest of the tuple."""
+        return ",Z" if self.function == "#sum" else ""
 
     def __str__(self) -> str:
         return (
-            f"{self.sign}#count{{ {self.term} : d(Z), {self.condition} }} "
+            f"{self.sign}{self.function}"
+            f"{{ {self.term}{self.suffix} : d(Z), {self.condition} }} "
             f"{self.relation} {self.bound}"
         )
 
@@ -136,16 +147,30 @@ class Head:
 
 @dataclass(frozen=True)
 class Variable:
-    """A variable bound by ``d(X)`` or, with a condition, by ``X+1 = #count{...}``."""
+    """
+    A variable bound by ``d(X)`` or by an aggregate ``X+1 = #count{...}``.
+
+    With weights, the aggregate is a sum. It may be recursive, so its value is bounded.
+    """
 
     name: str
     offset: str = ""
     condition: Literal | None = None
+    weights: tuple[Term, ...] = ()
+
+    @property
+    def bounds(self) -> str:
+        """Return comparisons that ensure that a recursive sum has finitely many values."""
+        return f"; -3 <= {self.name}; {self.name} <= 3" if self.weights else ""
 
     def __str__(self) -> str:
         if self.condition is None:
             return f"d({self.name})"
-        return f"{self.name}{self.offset} = #count{{ Z : d(Z), {self.condition} }}"
+        name = f"{self.name}{self.offset}"
+        if not self.weights:
+            return f"{name} = #count{{ Z : d(Z), {self.condition} }}"
+        elements = "; ".join(f"{w},Z : d(Z), {self.condition}" for w in self.weights)
+        return f"{name} = #sum{{ {elements} }}{self.bounds}"
 
 
 @dataclass(frozen=True)
@@ -251,9 +276,20 @@ class Generator:
             self.has_arithmetic = sign == "not "
             bound = self.term(variables, 1)
             self.has_arithmetic = False
-            return Count(sign, term, self.condition(local), relation, bound)
+            condition = self.condition(local)
+            if self.random.random() < 0.3:
+                weight = self.weight()
+                return Count(sign, weight, condition, relation, bound, "#sum")
+            return Count(sign, term, condition, relation, bound)
         comparison = expand(self.comparison(local))[0]
         return SetCount(comparison, relation, Term(self.random.choice("12")))
+
+    def weight(self) -> Term:
+        """Generate a weight of a sum, which often is the value of a function."""
+        local = (Term("Z"),)
+        functions = [Term("f", (local,)), Term("h", ((*local, Term("1")),))]
+        weights = [*functions, functions[0], Term("g"), *local, Term("-1"), Term("-2")]
+        return self.random.choice(weights)
 
     def head(self, variables: Sequence[str]) -> Head:
         """Generate a head."""
@@ -292,7 +328,10 @@ class Generator:
                 continue
             offset = self.random.choice(["", "+1"])
             condition = self.condition([*variables[:i], "Z"])
-            bindings.append(Variable(name, offset, condition))
+            weights: tuple[Term, ...] = ()
+            if self.random.random() < 0.6:
+                weights = tuple(self.weight() for _ in range(self.random.randint(1, 2)))
+            bindings.append(Variable(name, offset, condition, weights))
         size = self.random.randint(0, 2)
         body = tuple(self.body_literal(variables) for _ in range(size))
         return Rule(tuple(bindings), self.head(variables), body)
@@ -378,7 +417,7 @@ class Translator:
     def __init__(self, rules: Iterable[Rule]) -> None:
         """Translate the rules."""
         self.numbers = count(1)
-        self.rules: list[str] = ["aux0(-1..3). aux0(a)."]
+        self.rules: list[str] = ["aux0(-3..3). aux0(a)."]
         for rule in rules:
             for head, *body in product(expand(rule.head), *map(expand, rule.body)):
                 self.rule(rule.variables, head, body)
@@ -450,7 +489,13 @@ class Translator:
         """Translate a literal in a body or condition."""
         return [self.lifted(literal)] if literal.sign else self.positive(literal)
 
-    def elements(self, term: Term, condition: Literal, atom: str | None = None) -> str:
+    def elements(
+        self,
+        term: Term,
+        condition: Literal,
+        atom: str | None = None,
+        suffix: str = "",
+    ) -> str:
         """Translate the elements of an aggregate or choice."""
         result: list[str] = []
         for value, literal in product(expand(term), expand(condition)):
@@ -459,7 +504,8 @@ class Translator:
             if atom is not None:
                 text = f"{atom}{text})"
             literals = self.literals(literal)
-            result.append(f"{text} : {', '.join(['d(Z)', *atoms, *literals])}")
+            body = ", ".join(["d(Z)", *atoms, *literals])
+            result.append(f"{text}{suffix} : {body}")
         return "; ".join(result)
 
     def body_literal(self, node: Any, variables: Sequence[str]) -> list[str]:
@@ -481,8 +527,8 @@ class Translator:
             names = sorted({"0"} | variables_of(literal.left, literal.right))
             element = f"{','.join(names)} : d(Z), {self.lifted(literal)}"
             return [f"#count{{ {element} }} {node.relation} {bound}"]
-        element = self.elements(node.term, node.condition)
-        aggregate = f"#count{{ {element} }} {node.relation} {bound}"
+        element = self.elements(node.term, node.condition, suffix=node.suffix)
+        aggregate = f"{node.function}{{ {element} }} {node.relation} {bound}"
         if not node.sign:
             return [*atoms, aggregate]
         if intervals:
@@ -499,8 +545,15 @@ class Translator:
             if variable.condition is None:
                 literals.append(str(variable))
                 continue
-            elements = self.elements(Term("Z"), variable.condition)
             name = f"{variable.name}{variable.offset}"
+            if variable.weights:
+                sums = "; ".join(
+                    self.elements(weight, variable.condition, suffix=",Z")
+                    for weight in variable.weights
+                )
+                literals.append(f"{name} = #sum{{ {sums} }}{variable.bounds}")
+                continue
+            elements = self.elements(Term("Z"), variable.condition)
             literals.append(f"{name} = #count{{ {elements} }}")
         for node in body:
             literals.extend(self.body_literal(node, variables))
