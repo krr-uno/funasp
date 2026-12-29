@@ -10,6 +10,7 @@ from clingo_funasp import ast
 from clingo_funasp.control import Control as ClingoControl
 
 from funasp.ast import RewriteContext, parse_string, rewrite_statements
+from funasp.control import Control
 from funasp.core import Library
 from funasp.solve import Model
 from tests.examples import EXAMPLES
@@ -345,6 +346,48 @@ class TestEndToEnd(unittest.TestCase):
         for name, (program, expected) in cases.items():
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
+
+    def test_negated_intervals(self):
+        """A negated literal holds if it fails for a value of an interval or if there is none."""
+        facts = "p(1). q(0..2). r(3,1). f(1) := 1. #show a/0. #show a/1. "
+        cases = {
+            "some value": ("a :- not p(1..2).", ["a"]),
+            "no value fails": ("a :- not p(1..1).", [""]),
+            "empty": ("a :- not p(1..0).", ["a"]),
+            "undefined bound": ("a :- not p(1..b).", ["a"]),
+            "explicit condition": ("a :- #false : p(1..2).", [""]),
+            "double negation": ("a(X) :- q(X), not not p(1..X).", ["a(1) a(2)"]),
+            "variable": ("a(X) :- q(X), not p(1..X).", ["a(0) a(2)"]),
+            "local names": ("a(Y) :- q(Y), not p(1..Y).", ["a(0) a(2)"]),
+            "comparison": ("a(X) :- q(X), not X = 1..1.", ["a(0) a(2)"]),
+            "comparison, several values": (
+                "a(X) :- q(X), not X = 1..2.",
+                ["a(0) a(1) a(2)"],
+            ),
+            "two intervals": ("a(X) :- q(X), not r(3..X+2,1..X).", ["a(0) a(2)"]),
+            "bounded variable": ("a(X) :- q(X), X > 0, not p(X..f(1)).", ["a(2)"]),
+            "nested in a function": ("a(X) :- q(X), not p(f(1..X)).", ["a(0) a(2)"]),
+            "nested in arithmetic": ("a(X) :- q(X), not p(1/(X..1)).", ["a(0) a(2)"]),
+            "function in a bound": ("a(X) :- q(X), not p(1..f(X)).", ["a(0) a(2)"]),
+            "definedness": ("a(X) :- q(X), not f(1..X) = _.", ["a(0) a(2)"]),
+            "anonymous variable": ("a(X) :- q(X), not r(_,1..X).", ["a(0) a(2)"]),
+            "condition": ("a(N) :- N = #sum{ X : q(X), not p(1..X) }.", ["a(2)"]),
+            "choice": ("{ a(X) : q(X), not p(1..X) } = 2.", ["a(0) a(2)"]),
+            "conditional literal": ("a :- X > 0 : q(X), not p(1..X).", [""]),
+            "directive": ("#show a : not p(1..0). #show b : not p(1..1).", ["a"]),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
+    def test_negated_intervals_do_not_copy_rules(self):
+        """The number of rules is linear in the number of negated intervals."""
+        control = Control(Library(), ["0"])
+        body = ", ".join(f"not p({i}..{i + 1})" for i in range(20))
+        control.parse_string(f"p(1). a :- {body}.")
+        rules = control.get_rewritten_program().splitlines()
+        self.assertEqual(sum(rule.startswith("a :-") for rule in rules), 1)
+        self.assertEqual(sum(rule.startswith("AUX") for rule in rules), 20)
 
     def test_undefined_constant_function_in_value(self):
         """A rule does not define a function if its value is an undefined function."""

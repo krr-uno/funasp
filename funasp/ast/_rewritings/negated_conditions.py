@@ -34,6 +34,14 @@ Negated aggregates are lifted as well if a function occurs in their bounds:
 ``f(X)`` to be defined, but the literal holds if it is not. The same applies to
 negated theory atoms like ``not &sum{x} <= f(X)``.
 
+An interval stands for several values, and as in clingo, ``not p(1..X)`` holds if
+one of them is not in ``p``. It also holds if there is no value, like other negated
+literals over undefined terms. In bodies and conditions, it becomes ``not AUXi(X)``
+with the rule ``AUXi(X) :- _ = (1..X,), p(Y) : Y = 1..X.`` A single rule suffices however
+many negated literals a body has, while a copy of the statement for each case would
+lead to exponentially many. Every interval is replaced separately, so that
+``not p(f(1..2))`` holds if ``f(1)`` or ``f(2)`` is undefined.
+
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
 variables. To get the result of the abbreviated aggregate:
@@ -179,6 +187,15 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
     return result
 
 
+def _is_negated_interval(literal: ast.literals.Literal) -> bool:
+    """
+    Return whether a literal is a negated one with an interval.
+
+    Pools have been expanded before, so only intervals stand for several values.
+    """
+    return literal.sign == ast.literals.Sign.Single and has_several_values(literal)
+
+
 def is_positive(
     literal: ast.body.BodyLiteral,
 ) -> TypeIs[ast.body.BodySimpleLiteral]:
@@ -287,7 +304,7 @@ class ConditionLifter:
             return False
         return self._has_nested_function(literal) or (
             literal.sign == ast.literals.Sign.Single
-            and _has_partial_arithmetic(literal)
+            and (_has_partial_arithmetic(literal) or has_several_values(literal))
         )
 
     def _is_definedness_test(self, literal: ast.literals.Literal) -> bool:
@@ -497,6 +514,72 @@ class ConditionLifter:
         )
         return [*result, ast.body.BodySimpleLiteral(self.library, atom)]
 
+    def _for_all_values(
+        self, literal: ast.literals.Literal, binding: _Body
+    ) -> list[ast.body.BodyLiteral]:
+        """
+        Return literals that hold if the literal does for all values of its intervals.
+
+        For ``p(1..X)`` these are ``_ = (1..X,)`` and ``p(Y) : Y = 1..X``. Clingo reports
+        anonymous variables as unsafe in the latter. Hence, for ``p(_,1..X)`` it is
+        ``AUXi(Y) : Y = 1..X`` with the rule ``AUXi(Y) :- p(_,Y), Y = 1..X.`` The binding
+        literals are added to that rule.
+        """
+        fresh = FreshVariableGenerator(_variables([literal, *binding]))
+        intervals: list[ast.terms.Term] = []
+        condition: list[ast.literals.Literal] = []
+
+        def replace(node: Any) -> Any:
+            if not (
+                isinstance(node, ast.terms.TermBinaryOperation)
+                and node.operator_type == ast.terms.BinaryOperator.Interval
+            ):
+                return node.transform(self.library, replace)
+            variable = fresh.fresh_variable(self.library, node.location, "Y")
+            intervals.append(node)
+            condition.append(make_equation(self.library, node.location, variable, node))
+            return variable
+
+        main = literal.transform(self.library, replace)
+        assert main is not None
+        if "_" in collect_variables(main):
+            simple = [
+                ast.body.BodySimpleLiteral(self.library, lit)
+                for lit in (main, *condition)
+            ]
+            main = self._add_rule(
+                literal.location, _variables([main]), [*simple, *binding]
+            )
+        # Clingo's rewriting may turn ``_ = X..Y, X > 1`` into an unsafe rule.
+        values = ast.terms.TermTuple(
+            self.library,
+            literal.location,
+            [ast.terms.ArgumentTuple(self.library, intervals)],
+        )
+        anonymous = ast.terms.TermVariable(
+            self.library, literal.location, "_", anonymous=True
+        )
+        nonempty = make_equation(self.library, literal.location, anonymous, values)
+        return [
+            ast.body.BodySimpleLiteral(self.library, nonempty),
+            ast.body.BodyConditionalLiteral(
+                self.library, literal.location, main, condition
+            ),
+        ]
+
+    def _lift_condition(
+        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+    ) -> ast.literals.Literal:
+        """Lift a literal of a condition or body, where an interval has several values."""
+        if not _is_negated_interval(literal):
+            return self._lift(literal, condition, body)
+        positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
+        variables = _variables([literal])
+        binding = self._binding_literals(literal, condition, body) if variables else []
+        rule_body = [*self._for_all_values(positive, binding), *binding]
+        atom = self._add_rule(literal.location, variables, rule_body)
+        return atom.update(self.library, sign=literal.sign)
+
     def _lift(
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
     ) -> ast.literals.Literal:
@@ -519,7 +602,9 @@ class ConditionLifter:
             return None
         return [
             (
-                self._lift(literal, [*condition[:i], *condition[i + 1 :]], body)
+                self._lift_condition(
+                    literal, [*condition[:i], *condition[i + 1 :]], body
+                )
                 if self._needs_lifting(literal)
                 else literal
             )
@@ -553,13 +638,19 @@ class ConditionLifter:
             or self._is_definedness_test(literal)
         ):
             return None
-        lifted = self._lift(literal, element.condition, body)
+        lifted = self._lift_condition(literal, element.condition, body)
         if in_head and literal.sign == ast.literals.Sign.NoSign:
             return lifted.update(self.library, sign=ast.literals.Sign.Double)
         return lifted
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
+        if isinstance(node, ast.body.BodySimpleLiteral) and _is_negated_interval(
+            node.literal
+        ):
+            return node.update(
+                self.library, literal=self._lift_condition(node.literal, [], body)
+            )
         if isinstance(node, ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral):
             if node.literal.sign != ast.literals.Sign.Double:
                 return node

@@ -1,15 +1,10 @@
 import sys
-from functools import singledispatchmethod
 from typing import (
-    AbstractSet,
     Any,
-    Callable,
-    Concatenate,
     NamedTuple,
     Optional,
     Sequence,
     TypeIs,
-    TypeVar,
 )
 
 from clingo_funasp import ast

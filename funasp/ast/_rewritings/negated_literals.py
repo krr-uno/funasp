@@ -3,7 +3,8 @@ Rewriting of negated body literals.
 
 Single-negation body literals ``not l`` are rewritten into the conditional
 literal ``#false : l`` so that later unnesting of intensional functions inside
-them can use anonymous projections.
+them can use anonymous projections. Literals with an interval are left to
+:mod:`~funasp.ast._rewritings.negated_conditions`.
 """
 
 from clingo_funasp import ast
@@ -12,6 +13,7 @@ from clingo_funasp.core import Library
 from funasp.ast import transform_iterable
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.types import StatementWithBody
+from funasp.util.ast import has_several_values
 
 
 def _rewrite_body_literal(
@@ -22,6 +24,7 @@ def _rewrite_body_literal(
         not isinstance(literal, ast.body.BodySimpleLiteral)
         or isinstance(literal.literal, ast.literals.LiteralBoolean)
         or literal.literal.sign != ast.literals.Sign.Single
+        or has_several_values(literal.literal)
     ):
         return None
 

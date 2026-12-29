@@ -9,13 +9,15 @@ code of funasp. It is deliberately simple:
 - every occurrence of a function ``f(t)`` becomes a variable ``V`` with ``value_f(t,V)``,
 - every negated literal, every main literal of a conditional literal and every
   comparison in a set aggregate that contains a function gets an auxiliary rule,
-- every pool is expanded into copies of the statement, element or literal, and
+- every pool is expanded into copies of the statement, element or literal,
+- a negated literal with intervals holds unless they have values and the literal holds
+  for all of them, and
 - functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
 
 All variables range over the predicate ``d``, so that all programs are safe.
 
-Arithmetic is left out, because funasp and clingo treat undefined operations
-differently on purpose. Atoms with functions in set aggregates are left out as well,
+Other arithmetic is left out, because funasp and clingo treat undefined operations
+differently on purpose. For the same reason, intervals only occur in negated literals. Atoms with functions in set aggregates are left out as well,
 since the paper does not say how to count them.
 """
 
@@ -30,7 +32,11 @@ FUNCTIONS = {"f": 1, "g": 0, "h": 2}
 
 @dataclass(frozen=True)
 class Term:
-    """A variable or constant if there are no arguments, or a tuple without a name."""
+    """
+    A variable or constant if there are no arguments, or a tuple without a name.
+
+    The name ``..`` stands for an interval, whose arguments are the bounds.
+    """
 
     name: str
     pool: tuple[tuple["Term", ...], ...] = ()
@@ -38,6 +44,8 @@ class Term:
     def __str__(self) -> str:
         if not self.pool:
             return self.name
+        if self.name == "..":
+            return f"({self.pool[0][0]}..{self.pool[0][1]})"
         return f"{self.name}({';'.join(','.join(map(str, a)) for a in self.pool)})"
 
 
@@ -140,9 +148,12 @@ class Generator:
     def __init__(self, seed: int) -> None:
         """Initialize the generator, whose programs are determined by the seed."""
         self.random = Random(seed)
+        self.has_intervals = False
 
     def term(self, variables: Sequence[str], depth: int) -> Term:
         """Generate a term."""
+        if self.has_intervals and self.random.random() < 0.3:
+            return self.interval(variables)
         number = self.random.random()
         if depth == 0 or number < 0.35:
             return Term(self.random.choice([*variables, *variables, "1", "2", "a"]))
@@ -158,6 +169,13 @@ class Generator:
             return Term(name, tuple(self.terms(variables, depth, a) for a in arities))
         name = self.random.choice("fffh")
         return Term(name, (self.terms(variables, depth, FUNCTIONS[name]),))
+
+    def interval(self, variables: Sequence[str]) -> Term:
+        """Generate an interval, which is empty for some values of the variables."""
+        bounds = [Term(name) for name in (*variables, *variables, "0", "1", "2", "g")]
+        bounds.append(Term("f", ((Term(self.random.choice(variables)),),)))
+        lower, upper = self.random.choice(bounds), self.random.choice(bounds)
+        return Term("..", ((lower, upper),))
 
     def terms(
         self, variables: Sequence[str], depth: int, number: int
@@ -186,19 +204,28 @@ class Generator:
             return Literal(self.sign(), function, "=", Term("_"))
         return self.comparison(variables)
 
+    def condition(self, variables: Sequence[str]) -> Literal:
+        """Generate a literal of a body or condition, where intervals may be negated."""
+        if self.random.random() < 0.8:
+            return self.literal(variables)
+        self.has_intervals = True
+        literal = replace(self.literal(variables), sign="not ")
+        self.has_intervals = False
+        return literal
+
     def body_literal(self, variables: Sequence[str]) -> Any:
         """Generate a body literal."""
         local = [*variables, "Z"]
         number = self.random.random()
         if number < 0.6:
-            return self.literal(variables)
+            return self.condition(variables)
         if number < 0.75:
-            return Conditional(self.literal(local), self.literal(local))
+            return Conditional(self.literal(local), self.condition(local))
         relation = self.random.choice(["=", ">=", "<"])
         if number < 0.9:
             term, bound = self.term(local, 1), self.term(variables, 1)
             sign = self.random.choice(["", "not ", "not not "])
-            return Count(sign, term, self.literal(local), relation, bound)
+            return Count(sign, term, self.condition(local), relation, bound)
         comparison = expand(self.comparison(local))[0]
         return SetCount(comparison, relation, Term(self.random.choice("12")))
 
@@ -226,7 +253,7 @@ class Generator:
                 value = self.term(variables, 2)
             return Head(kind, target, value)
         bound = self.random.choice(["", " = 1", " <= 1"]) if kind == "choice" else ""
-        condition = self.literal([*variables, "Z"])
+        condition = self.condition([*variables, "Z"])
         return Head(kind, target, None, condition, bound)
 
     def rule(self) -> Rule:
@@ -282,6 +309,24 @@ def expand(node: Any) -> list[Any]:
     return [node]
 
 
+def split_intervals(node: Any, intervals: list[tuple[str, Term]]) -> Any:
+    """Replace the intervals in a term or literal by variables, adding both to the list."""
+    if isinstance(node, Literal):
+        left = split_intervals(node.left, intervals)
+        right = node.right and split_intervals(node.right, intervals)
+        return replace(node, left=left, right=right)
+    if node.name == "..":
+        intervals.append((f"I{len(intervals)}", node))
+        return Term(intervals[-1][0])
+    return replace(
+        node,
+        pool=tuple(
+            tuple(split_intervals(argument, intervals) for argument in entry)
+            for entry in node.pool
+        ),
+    )
+
+
 def variables_of(*terms: Term | None) -> set[str]:
     """Return the variables in the terms."""
     result: set[str] = set()
@@ -312,6 +357,8 @@ class Translator:
     def flat(self, term: Term, atoms: list[str]) -> str:
         """Replace the functions in a term, adding the atoms for their values."""
         arguments = [self.flat(arg, atoms) for entry in term.pool for arg in entry]
+        if term.name == "..":
+            return "..".join(arguments)
         if FUNCTIONS.get(term.name) == len(arguments):
             variable = f"V{next(self.numbers)}"
             atoms.append(f"value_{term.name}({','.join([*arguments, variable])})")
@@ -340,6 +387,21 @@ class Translator:
     def lifted(self, literal: Literal) -> str:
         """Translate a literal into a single one over an auxiliary predicate."""
         variables = variables_of(literal.left, literal.right)
+        intervals: list[tuple[str, Term]] = []
+        split = split_intervals(literal, intervals)
+        if intervals:
+            values: list[str] = []
+            for name, interval in intervals:
+                values.append(f"{name} = {self.flat(interval, values)}")
+            names = [name for name, _ in intervals]
+            # The variables of the domain and the ones of the intervals.
+            atom = f"aux{next(self.numbers)}({','.join([*sorted(variables), *names])})"
+            domain = [f"d({name})" for name in sorted(variables)]
+            holds = [*domain, *values, *self.positive(split)]
+            self.rules.append(f"{atom} :- {'; '.join(holds)}.")
+            fails = self.auxiliary(variables, [*values, f"not {atom}"])
+            nonempty = self.auxiliary(variables, values)
+            return f"not {self.auxiliary(variables, [nonempty, f'not {fails}'])}"
         return f"{literal.sign}{self.auxiliary(variables, self.positive(literal))}"
 
     def literals(self, literal: Literal) -> list[str]:
