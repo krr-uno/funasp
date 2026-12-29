@@ -21,7 +21,6 @@ from funasp.ast._rewritings.literals import (
     unnest_functions,
 )
 from funasp.ast._rewritings.theory_atoms import TheoryAtomUnnester
-from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
     RewritingException,
@@ -79,20 +78,6 @@ class StatementUnnestTransformer:
             *definedness,
         ]
 
-    def _intensional_entries(
-        self, term: ast.terms.TermOrProjection
-    ) -> ast.terms.TermOrProjection:
-        """Drop the entries of a pooled function term that are not intensional."""
-        if not isinstance(term, ast.terms.TermFunction):
-            return term
-        pool = [
-            arguments
-            for arguments in term.pool
-            if SymbolSignature(term.name, len(arguments.arguments))
-            in self.intensional_functions
-        ]
-        return term.update(self.lib, pool=pool)
-
     def _add_definedness_literals(
         self,
         node: ast.body.BodyConditionalLiteral,
@@ -109,14 +94,16 @@ class StatementUnnestTransformer:
         for i, comparison in enumerate(comparisons):
             location = comparison.location
             anonymous = ast.terms.TermVariable(self.lib, location, "_", anonymous=True)
-            function = self._intensional_entries(comparison.left)
-            assert isinstance(function, ast.terms.Term)
             self.definedness_literals.append(
                 ast.body.BodyConditionalLiteral(
                     self.lib,
                     node.location,
                     make_equation(
-                        self.lib, location, function, anonymous, node.literal.sign
+                        self.lib,
+                        location,
+                        comparison.left,
+                        anonymous,
+                        node.literal.sign,
                     ),
                     [*condition, *comparisons[:i]],
                 )
@@ -151,32 +138,8 @@ class StatementUnnestTransformer:
         var_gen: FreshVariableGenerator,
     ) -> ast.body.BodySimpleLiteral | ast.body.BodyConditionalLiteral | None:
         """Rewrite a simple body literal, turning negated rewrites into conditional literals."""
-        if node.literal.sign != ast.literals.Sign.Single:
-            literal = self.body_literal_transformer.unnest(node.literal)
-            if literal is None:
-                return None
-            return node.update(self.lib, literal=literal)
-        else:
-            literal, comparisons = unnest_functions(
-                self.lib, node.literal, self.intensional_functions, var_gen
-            )
-            if literal is None:
-                return None
-
-            assert isinstance(
-                literal,
-                ast.literals.LiteralBoolean
-                | ast.literals.LiteralComparison
-                | ast.literals.LiteralSymbolic,
-            )
-            false_lit = ast.literals.LiteralBoolean(
-                self.lib, literal.location, ast.literals.Sign.NoSign, False
-            )
-            literal = literal.update(self.lib, sign=ast.literals.Sign.NoSign)
-            condition = [literal, *comparisons]
-            return ast.body.BodyConditionalLiteral(
-                self.lib, literal.location, false_lit, condition
-            )
+        literal = self.body_literal_transformer.unnest(node.literal)
+        return None if literal is None else node.update(self.lib, literal=literal)
 
     @_rewrite_literal.register
     def _(
@@ -421,31 +384,9 @@ class StatementUnnestTransformer:
     def _(
         self, node: ast.statements.StatementRule, var_gen: FreshVariableGenerator
     ) -> ast.statements.StatementRule:
-        """Rewrite a rule statement and append any residual comparisons to its body."""
-        new_head = self._rewrite_literal(node.head, var_gen)
-
-        new_body_literals: List[ast.body.BodyLiteral] = []
-
-        are_new_body_literals = False
-        for lit in node.body:
-            new_lit = self._rewrite_literal(lit, var_gen)
-            if new_lit is None:
-                new_body_literals.append(lit)
-            else:
-                new_body_literals.append(new_lit)
-                are_new_body_literals = True
-
-        if new_head is None and not are_new_body_literals:
-            return node
-
-        new_body_literals.extend(self._pop_generated_body_literals())
-
-        update = {}
-        if new_head is not None:
-            update["head"] = new_head
-        if new_body_literals:
-            update["body"] = new_body_literals
-        return node.update(self.lib, **update)
+        """Rewrite the head and body of a rule."""
+        head = self._rewrite_literal(node.head, var_gen)
+        return self._rewrite_directive(node, var_gen, {"head": head})
 
     @_rewrite.register
     def _(
@@ -465,63 +406,9 @@ class StatementUnnestTransformer:
         node: ast.statements.StatementWeakConstraint,
         var_gen: FreshVariableGenerator,
     ) -> ast.statements.StatementWeakConstraint:
-        """Rewrite a weak constraint by unnesting its tuple and body literals."""
-        transformer = UnnestFunctionsInLiteralsTransformer(
-            self.lib,
-            self.intensional_functions,
-            var_gen,
-        )
-        update: dict[str, Any] = {}
-        tuple = transformer.unnest(node.tuple)
-        if tuple is not None:
-            update["tuple"] = tuple
-        comps_1 = transformer.pop_all_unnested_functions()
-
-        new_body_literals: List[ast.body.BodyLiteral] = []
-        are_new_body_literals = False
-
-        for lit in node.body:
-            # Conditional literals and aggregates have local variables, and negated
-            # literals hold for undefined functions, so they are rewritten as in
-            # rule bodies.
-            new_lit = (
-                transformer.unnest(lit)
-                if isinstance(lit, ast.body.BodySimpleLiteral)
-                and lit.literal.sign != ast.literals.Sign.Single
-                else self._rewrite_literal(lit, var_gen)
-            )
-            if new_lit is None:
-                new_body_literals.append(lit)
-            else:
-                new_body_literals.append(new_lit)
-                are_new_body_literals = True
-
-        new_body_literals_from_comps: List[ast.body.BodyLiteral] = []
-
-        if are_new_body_literals:
-            new_body_literals_from_comps.extend(new_body_literals)
-        else:
-            new_body_literals_from_comps.extend(node.body)
-        comps_2 = transformer.pop_all_unnested_functions()
-
-        if not update and not are_new_body_literals:
-            return node
-
-        if comps_1:
-            new_body_literals_from_comps.extend(
-                map(lambda c: ast.body.BodySimpleLiteral(self.lib, c), comps_1)
-            )
-
-        if comps_2:
-            new_body_literals_from_comps.extend(
-                map(lambda c: ast.body.BodySimpleLiteral(self.lib, c), comps_2)
-            )
-
-        new_body_literals_from_comps.extend(self._pop_generated_body_literals())
-
-        update["body"] = new_body_literals_from_comps
-
-        return node.update(self.lib, **update)
+        """Rewrite the tuple and body of a weak constraint."""
+        unnest = self.head_literal_transformer.unnest
+        return self._rewrite_directive(node, var_gen, {"tuple": unnest(node.tuple)})
 
     # Directives
     def _rewrite_directive[
@@ -531,6 +418,8 @@ class StatementUnnestTransformer:
             ast.statements.StatementHeuristic,
             ast.statements.StatementProject,
             ast.statements.StatementShow,
+            ast.statements.StatementRule,
+            ast.statements.StatementWeakConstraint,
         )
     ](
         self,
@@ -613,18 +502,6 @@ class StatementUnnestTransformer:
 def unnest_statement(
     context: RewriteContext,
     statement: ast.statements.Statement,
-) -> list[ast.statements.Statement]:
-    """
-    Unnest intensional functions in a single statement.
-
-    As in clingo, ``#edge (a,b;c,d).`` abbreviates one directive for each edge,
-    so an undefined function in one edge does not affect the others.
-    """
-    transformer = StatementUnnestTransformer(context)
-    statements: list[ast.statements.Statement] = [statement]
-    if isinstance(statement, ast.statements.StatementEdge) and len(statement.pool) > 1:
-        statements = [
-            statement.update(context.lib.library, pool=[edge])
-            for edge in statement.pool
-        ]
-    return [transformer.transform_statement(stmt) for stmt in statements]
+) -> ast.statements.Statement:
+    """Unnest intensional functions in a single statement."""
+    return StatementUnnestTransformer(context).transform_statement(statement)

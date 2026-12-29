@@ -123,3 +123,23 @@ class TestLogger(unittest.TestCase):
                 "<string>:1:23-33: info: undefined intensional function g\\0",
             ],
         )
+
+    def test_generated_predicates(self):
+        """Messages do not mention predicates that the rewriting generates."""
+        cases = {
+            "p :- f(1)=2. { f(1):=1 } :- #false.": [
+                "<string>:1:6-12: info: undefined intensional function f\\1"
+            ],
+            "p :- f(1)=2. #show f\\1.": [
+                "<string>:1:14-24: info: undefined intensional function f\\1"
+            ],
+        }
+        for prefix in ("F", "G", "Fun_"):
+            for program, expected in cases.items():
+                with self.subTest(prefix=prefix, program=program):
+                    messages = []
+                    library = Library(logger=lambda _, text: messages.append(text))
+                    control = Control(library, prefix=prefix)
+                    control.parse_string(program)
+                    control.ground()
+                    self.assertEqual(messages, expected)

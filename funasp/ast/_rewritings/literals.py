@@ -7,7 +7,7 @@ placed by the statement-level driver (``funasp.ast._rewritings.unnesting``).
 """
 
 from functools import singledispatchmethod
-from typing import List, Set, TypeVar
+from typing import Any, List, Set, TypeVar
 
 from clingo_funasp import ast, symbol
 from clingo_funasp.core import Library, Location
@@ -16,7 +16,7 @@ from clingo_funasp.symbol import Symbol
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
-    replace_term,
+    make_equation,
 )
 from funasp.util.iterables import map_none
 
@@ -65,7 +65,6 @@ def unnest_functions[
     variable_generator: FreshVariableGenerator,
     *,
     outer: bool = True,
-    sign: ast.literals.Sign | None = None,
     unnest_left_guard_equality: bool = False,
 ) -> tuple[T | None, List[ast.literals.LiteralComparison]]:
     """
@@ -81,7 +80,6 @@ def unnest_functions[
     new_node = transformer.unnest(
         node,
         outer,
-        sign,
     )
     return new_node, transformer.unnested_functions
 
@@ -132,23 +130,21 @@ class UnnestFunctionsInLiteralsTransformer:
         self,
         node: AST_T,
         outer: bool = True,
-        sign: ast.literals.Sign | None = None,
     ) -> AST_T | None:
         """
         Unnest intensional functions in the given AST node.
         It returns a new node if changes were made, or None otherwise.
         """
-        return node.transform(self.lib, self.unnest, outer, sign)
+        return node.transform(self.lib, self.unnest, outer)
 
     @unnest.register
     def _(
         self,
         node: ast.literals.LiteralSymbolic,
         outer: bool = True,
-        sign: ast.literals.Sign | None = None,
     ) -> ast.literals.LiteralSymbolic | None:
         """Unnest intensional functions inside a symbolic literal."""
-        return node.transform(self.lib, self.unnest, outer=True, sign=node.sign)
+        return node.transform(self.lib, self.unnest, outer=True)
 
     def _flip_equality(
         self,
@@ -166,7 +162,6 @@ class UnnestFunctionsInLiteralsTransformer:
         self,
         node: ast.literals.LiteralComparison,
         outer: bool = True,
-        sign: ast.literals.Sign | None = None,
     ) -> ast.literals.LiteralComparison | None:
         """
         Normalize comparisons to have intensional functions on the left side of equality only
@@ -188,9 +183,9 @@ class UnnestFunctionsInLiteralsTransformer:
             if not self.unnest_left_guard_equality:
                 outer_left = True
 
-        left = self.unnest(node.left, outer_left, sign=sign)
+        left = self.unnest(node.left, outer_left)
         right = map_none(
-            lambda rg: rg.transform(self.lib, self.unnest, outer=False, sign=sign),
+            lambda rg: rg.transform(self.lib, self.unnest, outer=False),
             node.right,
         )
         update = {}
@@ -207,33 +202,63 @@ class UnnestFunctionsInLiteralsTransformer:
         self,
         node: ast.terms.TermOrProjection,
         outer: bool = True,
-        sign: ast.literals.Sign | None = None,
     ) -> ast.terms.TermOrProjection | None:
-        """Unnest intensional function terms and replace inner calls with fresh variables."""
+        """Replace intensional function terms by fresh variables, innermost first."""
+        return self._unnest_term(node, outer)
 
-        def _replace_term_condition(
-            term: ast.terms.TermOrProjection | Symbol, depth: int, /
-        ) -> bool:
-            """Return whether the term should be replaced."""
-            if outer and depth <= 0:
-                return False
-            return self._is_intensional_term(term)
-
-        return replace_term(
-            self.lib,
-            node,
-            _replace_term_condition,
-            self.unnested_functions.append,
-            self.var_gen,
-            sign or ast.literals.Sign.NoSign,
+    def _has_intensional(self, value: Symbol) -> bool:
+        """Return whether an intensional function occurs in a symbol."""
+        return self._is_intensional_term(value) or (
+            value.type in (symbol.SymbolType.Function, symbol.SymbolType.Tuple)
+            and any(map(self._has_intensional, value.arguments))
         )
+
+    def _expand_symbol(self, term: ast.terms.TermSymbolic) -> ast.terms.Term:
+        """Turn a symbol whose arguments have intensional functions into a term."""
+        value = term.symbol
+        if value.type not in (
+            symbol.SymbolType.Function,
+            symbol.SymbolType.Tuple,
+        ) or not any(map(self._has_intensional, value.arguments)):
+            return term
+        entry = ast.terms.ArgumentTuple(
+            self.lib,
+            [
+                ast.terms.TermSymbolic(self.lib, term.location, a)
+                for a in value.arguments
+            ],
+        )
+        if value.type == symbol.SymbolType.Tuple:
+            return ast.terms.TermTuple(self.lib, term.location, [entry])
+        return ast.terms.TermFunction(self.lib, term.location, value.name, [entry])
+
+    def _unnest_term(self, node: Any, outer: bool = False) -> Any | None:
+        """Unnest a term or a part of one; an ``outer`` term itself is kept."""
+        if isinstance(
+            node,
+            ast.terms.TermVariable
+            | ast.terms.Projection
+            | ast.terms.FormatFieldLiteral,
+        ):
+            return None
+        term = node
+        if isinstance(node, ast.terms.TermSymbolic):
+            term = self._expand_symbol(node)
+        if not isinstance(term, ast.terms.TermSymbolic):
+            term = term.transform(self.lib, self._unnest_term) or term
+        if not outer and self._is_intensional_term(node):
+            fresh = self.var_gen.fresh_variable(self.lib, node.location, "FUN")
+            self.unnested_functions.append(
+                make_equation(self.lib, node.location, term, fresh)
+            )
+            return fresh
+        return None if term is node else term
 
     @unnest.register
     def _(
         self,
         node: ast.statements.OptimizeTuple,
         outer: bool = True,
-        sign: ast.literals.Sign | None = None,
     ) -> ast.statements.OptimizeTuple | None:
         """Unnest intensional functions that occur inside optimize tuples."""
-        return node.transform(self.lib, self.unnest, outer=False, sign=sign)
+        return node.transform(self.lib, self.unnest, outer=False)

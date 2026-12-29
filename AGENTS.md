@@ -62,14 +62,16 @@ funasp/
       types.py        # SymbolSignature
       prefixes.py     # --prefix-fun: rename parser's F/FS to the configured prefix
       collectors.py   # intensional-function signatures from prefixed heads + collect_variables
+      pools.py        # expand pools before the other steps, except in negated literals
       some_assignments.py  # FS aggregate → choice =1 + #count>=1 body
       aggregates.py   # Ff(X) = #agg{…} head → Ff(X,W) head + body aggregate
       negated_literals.py  # not l → #false : l
       negated_conditions.py  # not p(f(X)) in conditions → not AUXi(X) + rule AUXi(X) :- p(f(X))
+                             # not p(1..X) → not AUXi(X), true if a value is not in p or there is none
+                             # not p(1;X) → not AUXi(X) + rule AUXi(X) :- p(1), p(X)
       unnesting.py    # statement-level driver: nested intensional f(t) → FUN var + comparison
       literals.py     # term-level unnesting logic
-      comparisons.py  # intensional f(t)=v → Ff(t,v) (pools handled)
-      restore.py      # un-prefix unpooled non-intensional entries after clingo rewrite
+      comparisons.py  # intensional f(t)=v → Ff(t,v)
       assigned_terms.py  # MDF_f(X) :- Body. for each rule assigning f(X)
       show_assignments.py  # show functions as terms __csp(f(X),V) for --out-assign
       constraints.py  # uniqueness constraints :- MDF_f(X), 1 < #count{V: Ff(X,V)}. and SDF_f (surely defined)

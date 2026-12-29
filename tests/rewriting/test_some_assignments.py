@@ -3,13 +3,13 @@ Unit tests for
 ``funasp.ast._rewritings.some_assignments.rewrite_some_assignments``.
 
 The function rewrites the parser's ``FS``-marked ``#some`` head aggregate into
-a choice with a count guard, producing one statement per pool entry on the
-left guard.
+a choice with a count guard. Pools are expanded before.
 """
 
 import unittest
 
 from funasp.ast import RewriteContext, parse_string
+from funasp.ast._rewritings.pools import expand_pools
 from funasp.ast._rewritings.some_assignments import rewrite_some_assignments
 from funasp.core import Library
 
@@ -26,7 +26,8 @@ class TestRewriteSomeAssignments(unittest.TestCase):
         result: list[str] = []
         for statement in statements[1:]:
             result.extend(
-                str(s) for s in rewrite_some_assignments(context, statement.original)
+                str(rewrite_some_assignments(context, new))
+                for new in expand_pools(context, statement.original)
             )
         return result
 
@@ -48,14 +49,15 @@ class TestRewriteSomeAssignments(unittest.TestCase):
         )
 
     def test_nested_pools_and_intervals(self):
-        """Arguments with several values are moved to the body."""
+        """Nested pools are expanded, and intervals are moved to the body."""
         cases = {
             "f((1;3)*2,X) := #some{a} :- p(X).": [
-                "{ Ff(ARG,X,a) } = 1 :- #count { a } >= 1; ARG=(1;3)*2; p(X)."
+                "{ Ff(1*2,X,a) } = 1 :- #count { a } >= 1; p(X).",
+                "{ Ff(3*2,X,a) } = 1 :- #count { a } >= 1; p(X).",
             ],
             "f(1..2,g((1;3));7) := #some{a}.": [
-                "{ Ff(ARG,ARG2,a) } = 1 :- "
-                "#count { a } >= 1; ARG=1..2; ARG2=g((1;3)).",
+                "{ Ff(ARG,g(1),a) } = 1 :- #count { a } >= 1; ARG=1..2.",
+                "{ Ff(ARG,g(3),a) } = 1 :- #count { a } >= 1; ARG=1..2.",
                 "{ Ff(7,a) } = 1 :- #count { a } >= 1.",
             ],
             "f(1..ARG) := #some{a} :- p(ARG).": [

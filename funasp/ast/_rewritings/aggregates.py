@@ -15,8 +15,6 @@ This step runs before the prefix renaming pass and after the ``#some``
 rewriting, so the left-guard prefix is the parser's literal ``F``.
 """
 
-from typing import Sequence
-
 from clingo_funasp import ast
 
 from funasp.ast import PARSER_PREFIX
@@ -27,43 +25,28 @@ from funasp.util.ast import FreshVariableGenerator
 
 def rewrite_assignment_aggregates(
     context: RewriteContext, statement: ast.statements.Statement
-) -> list[ast.statements.Statement]:
+) -> ast.statements.Statement:
     """
     Rewrite an aggregate assignment head into a simple head plus body aggregate.
 
-    Returns one statement per pool entry on the left guard, so
-    ``f(a;b) := #sum{...}`` yields one statement for ``f(a)`` and one for ``f(b)``.
-    Other statements pass through unchanged as a one-element list.
+    Other statements pass through unchanged.
     """
     prefix = PARSER_PREFIX
     if not isinstance(statement, ast.statements.StatementRule) or not isinstance(
         head := statement.head, ast.head.HeadAggregate
     ):
-        return [statement]
+        return statement
     left = head.left
     if (
         left is None
         or not isinstance(left.term, ast.terms.TermFunction)
         or not left.term.name.startswith(prefix)
     ):
-        return [statement]
+        return statement
     assert left.relation == ast.literals.Relation.Equal
     assert head.right is None
 
-    return [
-        _rewrite_pool_entry(context, statement, head, left.term.name, entry.arguments)
-        for entry in left.term.pool
-    ]
-
-
-def _rewrite_pool_entry(
-    context: RewriteContext,
-    statement: ast.statements.StatementRule,
-    head: ast.head.HeadAggregate,
-    name: str,
-    arguments: Sequence[ast.terms.Term | ast.terms.Projection],
-) -> ast.statements.Statement:
-    """Build the statement for a single pool entry of an aggregate assignment."""
+    (entry,) = left.term.pool
     library = context.lib.library
 
     used_variables = collect_variables(statement)
@@ -75,8 +58,8 @@ def _rewrite_pool_entry(
     atom = ast.terms.TermFunction(
         library,
         head.location,
-        name,
-        [ast.terms.ArgumentTuple(library, [*arguments, fresh_variable])],
+        left.term.name,
+        [ast.terms.ArgumentTuple(library, [*entry.arguments, fresh_variable])],
     )
     new_head = ast.head.HeadSimpleLiteral(
         library,

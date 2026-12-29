@@ -13,8 +13,7 @@ from functools import singledispatchmethod
 from typing import AbstractSet, cast
 
 from clingo_funasp import ast
-from clingo_funasp.core import Library, Location
-from clingo_funasp.symbol import SymbolType
+from clingo_funasp.core import Library
 
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.types import SymbolSignature
@@ -50,41 +49,6 @@ class ComparisonTransformer:
         )
         self.projected_functions = projected_functions
 
-    def _build_intensional_function_to_term(
-        self,
-        assigned_function: ast.terms.TermFunction | ast.terms.TermSymbolic,
-        value: ast.terms.TermOrProjection,
-        location: Location,
-    ) -> ast.terms.TermFunction:
-        """Builds a function term given its assigned function and its value."""
-        if isinstance(assigned_function, ast.terms.TermFunction):
-            name = assigned_function.name
-            pool = [
-                ast.terms.ArgumentTuple(self.library, [*t.arguments, value])
-                for t in assigned_function.pool
-            ]
-        else:
-            # Callers only pass terms accepted by ``is_function``.
-            assert assigned_function.symbol.type == SymbolType.Function
-            name = assigned_function.symbol.name
-            pool = [
-                ast.terms.ArgumentTuple(
-                    self.library,
-                    [
-                        ast.terms.TermSymbolic(self.library, location, arg)
-                        for arg in assigned_function.symbol.arguments
-                    ]
-                    + [value],
-                )
-            ]
-
-        return ast.terms.TermFunction(
-            self.library,
-            location,
-            f"{self.prefix}{name}",
-            pool,
-        )
-
     @singledispatchmethod
     def _dispatch(self, node: AST) -> AST | None:
         """
@@ -105,26 +69,24 @@ class ComparisonTransformer:
         ):
             return None
         name, arguments = function_arguments_ast(self.library, node.left)
-        if isinstance(node.left, ast.terms.TermFunction):
-            candidate_arities = {len(p.arguments) for p in node.left.pool}
-        else:
-            candidate_arities = {len(arguments)}
-        if not any(
-            SymbolSignature(name, arity) in self.intensional_functions
-            for arity in candidate_arities
-        ):
+        function = SymbolSignature(name, len(arguments))
+        if function not in self.intensional_functions:
             return None
         value: ast.terms.TermOrProjection = node.right[0].term
         if isinstance(value, ast.terms.TermVariable) and value.anonymous:
-            tested = {SymbolSignature(name, arity) for arity in candidate_arities}
-            self.tested_functions.update(tested)
-            if tested <= self.projected_functions:
+            self.tested_functions.add(function)
+            if function in self.projected_functions:
                 value = ast.terms.Projection(self.library, value.location)
         return ast.literals.LiteralSymbolic(
             self.library,
             node.location,
             node.sign,
-            self._build_intensional_function_to_term(node.left, value, node.location),
+            ast.terms.TermFunction(
+                self.library,
+                node.location,
+                f"{self.prefix}{name}",
+                [ast.terms.ArgumentTuple(self.library, [*arguments, value])],
+            ),
         )
 
     @_dispatch.register
@@ -153,13 +115,11 @@ class ComparisonTransformer:
             return new_node
         assert isinstance(literal.atom, ast.terms.TermFunction)
         projection = ast.terms.Projection(self.library, value.location)
-        pool = [
-            arguments.update(
-                self.library, arguments=[*arguments.arguments[:-1], projection]
-            )
-            for arguments in literal.atom.pool
-        ]
-        atom = literal.atom.update(self.library, pool=pool)
+        (entry,) = literal.atom.pool
+        arguments = [*entry.arguments[:-1], projection]
+        atom = literal.atom.update(
+            self.library, pool=[ast.terms.ArgumentTuple(self.library, arguments)]
+        )
         return new_node.update(
             self.library, literal=literal.update(self.library, atom=atom)
         )
