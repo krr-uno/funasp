@@ -11,6 +11,7 @@ from clingo_funasp.core import Library
 
 from funasp.ast import transform_iterable
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.types import StatementWithBody
 
 
 def _rewrite_body_literal(
@@ -43,10 +44,10 @@ def _rewrite_body_literal(
 def rewrite_negated_body_literals(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> ast.statements.Statement:
-    """Rewrite the negated body literals of a rule or weak constraint."""
+    """Rewrite the negated body literals of a statement."""
     if not isinstance(
         statement,
-        ast.statements.StatementRule | ast.statements.StatementWeakConstraint,
+        StatementWithBody,
     ):
         return statement
     new_body = transform_iterable(

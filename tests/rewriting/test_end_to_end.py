@@ -317,6 +317,46 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(choice + program), expected)
 
+    def test_pools_as_in_clingo(self):
+        """Pools stand for several rules, also in negated literals and with functions."""
+        facts = "d(1..2). f(1) := 1. f(5) := 5. #show a/0. #show r/1. "
+        cases = {
+            "negated atom": ("a :- not d(1;3).", ["a"]),
+            "negated comparison": ("a :- not f(1) = (1;2).", ["a"]),
+            "bound of a negated aggregate": (
+                "a :- not #count{ X : d(X) } < (1;5).",
+                ["a"],
+            ),
+            "functions in the bound of a negated aggregate": (
+                "a :- not #count{ X : d(X) } < f(1;5).",
+                ["a"],
+            ),
+            "several arities": ("r(X) :- X = f(1;1,2).", ["r(1) r(f(1,2))"]),
+            "several arities in a value": (
+                "h(X) := f(X;2,3) :- d(X), X > 1. r(X) :- h(X) = _.",
+                ["r(2)"],
+            ),
+            "nested in a function": ("r(X) :- d(X), not not f(u(1;X)) = _.", [""]),
+            "disjunction": (
+                "a | r(1;2). a | r(3;4) : d(1).",
+                ["a", "r(1) r(2) r(3)", "r(1) r(2) r(4)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
+    def test_undefined_constant_function_in_value(self):
+        """A rule does not define a function if its value is an undefined function."""
+        for value in ("g", "k(1)", "(g,1)"):
+            with self.subTest(value):
+                models = self.get_models(
+                    "{ b }. f(X) := #some{ 1 } :- X = 1, b. f(X) := %s :- X = 1. "
+                    "{ g := 1; k(1) := 1 } :- c. { c } :- #false. "
+                    "a :- f(1) = _. #show a/0." % value
+                )
+                self.assertCountEqual(models, ["", "a"])
+
     def test_directives_with_functions(self):
         """Functions are evaluated in directives as in rules."""
         cases = {

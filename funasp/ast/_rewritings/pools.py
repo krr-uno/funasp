@@ -1,13 +1,14 @@
 """
-Expansion of pools that contain intensional functions.
+Expansion of pools.
 
-In clingo, ``p(f;2).`` abbreviates ``p(f). p(2).`` Clingo expands pools after
-unnesting, which would add the equation ``f = FUN`` to both rules, so that
-``p(2)`` would depend on ``f``. Hence, pools with an intensional function in one
-of their entries are expanded before unnesting. Other pools are left to clingo.
+In clingo, ``p(f;2).`` abbreviates ``p(f). p(2).`` Clingo expands pools at the end of the
+rewriting. This is too late for programs with functions: unnesting would add the
+equation ``f = FUN`` to both rules, so that ``p(2)`` would depend on ``f``. Hence, all
+pools are expanded before any other step, which then never sees a pool.
 
 As in clingo, a pool in an aggregate element or conditional literal is expanded
-into several elements or literals, and any other pool into several statements.
+into several elements or literals, and any other pool into several statements. This
+includes negated literals: ``q :- not p(1;2).`` becomes ``q :- not p(1). q :- not p(2).``
 """
 
 from itertools import chain, product
@@ -16,8 +17,6 @@ from typing import Any, Iterable
 from clingo_funasp import ast
 
 from funasp.ast._rewritings.context import RewriteContext
-from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
-from funasp.util.ast import FreshVariableGenerator
 
 _Pooled = ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.TermAbsolute
 
@@ -44,24 +43,11 @@ _Simple = ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral
 
 
 class _PoolExpander:
-    """Expand the pools that have an intensional function in one of their entries."""
+    """Expand the pools in a statement."""
 
     def __init__(self, context: RewriteContext) -> None:
-        """Initialize the expander with the intensional functions of the context."""
+        """Initialize the expander."""
         self.library = context.lib.library
-        self.transformer = UnnestFunctionsInLiteralsTransformer(
-            self.library, context.intensional_functions, FreshVariableGenerator()
-        )
-
-    def _is_expandable(self, node: Any) -> bool:
-        """Return whether a node is a pool with an intensional function in an entry."""
-        return (
-            isinstance(node, _Pooled)
-            and len(node.pool) > 1
-            and any(
-                self.transformer.unnest(entry, False) is not None for entry in node.pool
-            )
-        )
 
     def expand(self, node: Any) -> list[Any]:
         """
@@ -77,10 +63,10 @@ class _PoolExpander:
 
             def choose(child: Any) -> Any:
                 chosen = child
-                if self._is_expandable(child):
+                if isinstance(child, _Pooled) and len(child.pool) > 1:
                     if len(sizes) == len(path):
                         path.append(0)
-                    entry = child.pool[path[len(sizes)]]
+                    entry: Any = child.pool[path[len(sizes)]]
                     sizes.append(len(child.pool))
                     chosen = child.update(self.library, pool=[entry])
                 new = chosen.transform(self.library, choose)
@@ -100,14 +86,30 @@ class _PoolExpander:
         elements = [new for element in node.elements for new in self.expand(element)]
         return node.update(self.library, elements=elements)
 
+    def expand_disjunction(self, node: ast.head.HeadDisjunction) -> list[Any]:
+        """Return a copy of the disjunction for each combination of its literals."""
+        alternatives: list[list[list[Any]]] = [
+            (
+                [self.expand(element)]
+                if isinstance(element, ast.head.HeadConditionalLiteral)
+                else [[literal] for literal in self.expand(element)]
+            )
+            for element in node.elements
+        ]
+        return [
+            node.update(self.library, elements=list(chain(*combination)))
+            for combination in product(*alternatives)
+        ]
+
     def expand_part(self, node: Any) -> list[Any]:
         """Return the replacements of a head or body literal, one for each statement."""
         if isinstance(node, _Simple):
             return self.expand(node)
         if isinstance(node, _TheoryAtom):
             return [self.expand_elements(node)]
-        if not isinstance(node, _Aggregate):
-            return [node]
+        if isinstance(node, ast.head.HeadDisjunction):
+            return self.expand_disjunction(node)
+        assert isinstance(node, _Aggregate)
         node = self.expand_elements(node)
         guards: Iterable[Any] = (node.left, node.right)
         lefts, rights = (self.expand(g) if g is not None else [g] for g in guards)
@@ -121,7 +123,7 @@ def expand_pools(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> list[ast.statements.Statement]:
     """
-    Expand the pools of a statement that contain intensional functions.
+    Expand the pools of a statement.
 
     For example, ``p(f;2) :- q.`` becomes ``p(f) :- q.`` and ``p(2) :- q.``
     """
@@ -147,7 +149,7 @@ def expand_pools(
         ]
         if isinstance(statement, ast.statements.StatementEdge):
             edges = [new for edge in statement.pool for new in expander.expand(edge)]
-            heads = [{"pool": edges}]
+            heads = [{"pool": [edge]} for edge in edges]
     else:
         return [statement]
     # The checks above ensure that the statement has a body.

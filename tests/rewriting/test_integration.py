@@ -91,15 +91,15 @@ class TestRewriteStatements(unittest.TestCase):
         cases = {
             "f((1;3)*2) := #sum{ Y : d(Y) }.": """
                 Ff(2,W) :- W = #sum { Y: d(Y) }.
-                Ff(6,W) :- W = #sum { Y: d(Y) }.
                 MDF_f(2) :- W = #sum { Y: d(Y) }.
+                Ff(6,W) :- W = #sum { Y: d(Y) }.
                 MDF_f(6) :- W = #sum { Y: d(Y) }.
                 :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
             "f((1;3)*2;7) := #sum{ Y : d(Y) }.": """
                 Ff(2,W) :- W = #sum { Y: d(Y) }.
-                Ff(6,W) :- W = #sum { Y: d(Y) }.
                 MDF_f_2(2) :- W = #sum { Y: d(Y) }.
+                Ff(6,W) :- W = #sum { Y: d(Y) }.
                 MDF_f_2(6) :- W = #sum { Y: d(Y) }.
                 Ff(7,W) :- W = #sum { Y: d(Y) }.
                 MDF_f_2(7) :- W = #sum { Y: d(Y) }.
@@ -107,21 +107,22 @@ class TestRewriteStatements(unittest.TestCase):
                 """,
             "f(g((1;3)),(4;5)) := #sum{ Y : d(Y) }.": """
                 Ff(g(1),4,W) :- W = #sum { Y: d(Y) }.
-                Ff(g(3),4,W) :- W = #sum { Y: d(Y) }.
-                Ff(g(1),5,W) :- W = #sum { Y: d(Y) }.
-                Ff(g(3),5,W) :- W = #sum { Y: d(Y) }.
                 MDF_f(g(1),4) :- W = #sum { Y: d(Y) }.
-                MDF_f(g(3),4) :- W = #sum { Y: d(Y) }.
+                Ff(g(1),5,W) :- W = #sum { Y: d(Y) }.
                 MDF_f(g(1),5) :- W = #sum { Y: d(Y) }.
+                Ff(g(3),4,W) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(3),4) :- W = #sum { Y: d(Y) }.
+                Ff(g(3),5,W) :- W = #sum { Y: d(Y) }.
                 MDF_f(g(3),5) :- W = #sum { Y: d(Y) }.
                 :- MDF_f(X0,X1); 1 < #count { V: Ff(X0,X1,V) }.
                 """,
             "f((1;3)*X) := #sum{ Y : d(X,Y) } :- e(X).": """
                 AUX1(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
                 Ff(1*X+0,W) :- AUX1(W,X).
-                Ff(3*X+0,W) :- AUX1(W,X).
                 MDF_f_3(1*X+0) :- AUX1(W,X).
-                MDF_f_3(3*X+0) :- AUX1(W,X).
+                AUX2(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
+                Ff(3*X+0,W) :- AUX2(W,X).
+                MDF_f_3(3*X+0) :- AUX2(W,X).
                 :- MDF_f_3(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
         }
@@ -195,9 +196,26 @@ class TestRewriteStatements(unittest.TestCase):
             Ff(1,2).
             MDF_f(1).
             p(FUN) :- Ff(a,FUN).
-            p(FUN) :- f(b,c)=FUN.
-            p(FUN) :- f(d,e,f)=FUN.
+            p(f(b,c)).
+            p(f(d,e,f)).
             :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
+            """,
+        )
+
+    def test_facts(self):
+        """Facts are kept, unless their arguments are functions or constants."""
+        self.assertTransformEqual(
+            'f := 1. e(1,2). e("f"). e. e(f). e(g). not not e(1).',
+            """
+            Ff(1).
+            MDF_f.
+            e(1,2).
+            e("f").
+            e.
+            e(FUN) :- Ff(FUN).
+            e(g).
+            :- not e(1).
+            :- MDF_f; 1 < #count { V: Ff(V) }.
             """,
         )
 
@@ -453,8 +471,8 @@ class TestRewriteStatements(unittest.TestCase):
             #show g(X,Y) : dom(X,Y), not g(X) = Y.
             """,
             """
-            #show f(X): dom(X); not Ff(X).
-            #show g(X,Y): dom(X,Y); not Fg(X,Y).
+            #show f(X): dom(X); #false: Ff(X).
+            #show g(X,Y): dom(X,Y); #false: Fg(X,Y).
             :- Ff(_); 1 < #count { V: Ff(V) }.
             :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
@@ -751,11 +769,11 @@ class TestRewriteStatements(unittest.TestCase):
         )
 
     def test_conditional_literal_main_pool(self):
-        """Test that only the intensional entries of a pool must be defined."""
+        """Test that only functions in the entries of a pool must be defined."""
         self.assertTransformEqual(
             "r :- p(f(1;2,3)) : q(X).",
             """
-            r :- p(FUN): q(X), Gf(1,FUN); p(FUN): q(X), f(2,3)=FUN; Gf(1,*): q(X).
+            r :- p(FUN): q(X), Gf(1,FUN); p(f(2,3)): q(X); Gf(1,*): q(X).
             :- Gf(X0,_); 1 < #count { V: Gf(X0,V) }.
             """,
             intensional_functions={"f/1"},
