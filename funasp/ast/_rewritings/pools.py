@@ -7,16 +7,23 @@ equation ``f = FUN`` to both rules, so that ``p(2)`` would depend on ``f``. Henc
 pools are expanded before any other step, which then never sees a pool.
 
 As in clingo, a pool in an aggregate element or conditional literal is expanded
-into several elements or literals, and any other pool into several statements. This
-includes negated literals: ``q :- not p(1;2).`` becomes ``q :- not p(1). q :- not p(2).``
+into several elements or literals, and any other pool into several statements.
+
+Negated literals are an exception. In clingo, ``q :- not p(1;2).`` stands for
+``q :- not p(1). q :- not p(2).``, so that the number of rules is exponential in the
+number of such literals. Here, their pools are kept in bodies and conditions, and
+:mod:`~funasp.ast._rewritings.negated_conditions` replaces each literal by one auxiliary
+atom. The same holds for pools in the bounds of negated aggregates.
 """
 
 from itertools import chain, product
 from typing import Any, Iterable
 
 from clingo_funasp import ast
+from clingo_funasp.core import Library
 
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.util.ast import has_several_values
 
 _Pooled = ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.TermAbsolute
 
@@ -42,12 +49,12 @@ _DIRECTIVES: dict[Any, tuple[str, ...]] = {
 _Simple = ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral
 
 
-class _PoolExpander:
+class PoolExpander:
     """Expand the pools in a statement."""
 
-    def __init__(self, context: RewriteContext) -> None:
+    def __init__(self, library: Library) -> None:
         """Initialize the expander."""
-        self.library = context.lib.library
+        self.library = library
 
     def expand(self, node: Any) -> list[Any]:
         """
@@ -81,16 +88,43 @@ class _PoolExpander:
                 return result
             path[-1] += 1
 
+    def expand_guards(self, node: Any) -> list[Any]:
+        """Return a copy of an aggregate for each combination of values of its bounds."""
+        guards: Iterable[Any] = (node.left, node.right)
+        lefts, rights = (self.expand(g) if g is not None else [g] for g in guards)
+        return [
+            node.update(self.library, left=left, right=right)
+            for left, right in product(lefts, rights)
+        ]
+
+    def expand_element(self, element: Any) -> list[Any]:
+        """Expand an element or conditional literal, except for negated conditions."""
+        conditions = [
+            (
+                [literal]
+                if literal.sign == ast.literals.Sign.Single
+                else self.expand(literal)
+            )
+            for literal in element.condition
+        ]
+        return [
+            new.update(self.library, condition=list(condition))
+            for new in self.expand(element.update(self.library, condition=[]))
+            for condition in product(*conditions)
+        ]
+
     def expand_elements(self, node: Any) -> Any:
         """Expand the elements of an aggregate or optimization statement."""
-        elements = [new for element in node.elements for new in self.expand(element)]
+        # Clingcon adds up the elements of a theory atom even if they are equal.
+        expand = self.expand if isinstance(node, _TheoryAtom) else self.expand_element
+        elements = [new for element in node.elements for new in expand(element)]
         return node.update(self.library, elements=elements)
 
     def expand_disjunction(self, node: ast.head.HeadDisjunction) -> list[Any]:
         """Return a copy of the disjunction for each combination of its literals."""
         alternatives: list[list[list[Any]]] = [
             (
-                [self.expand(element)]
+                [self.expand_element(element)]
                 if isinstance(element, ast.head.HeadConditionalLiteral)
                 else [[literal] for literal in self.expand(element)]
             )
@@ -104,19 +138,26 @@ class _PoolExpander:
     def expand_part(self, node: Any) -> list[Any]:
         """Return the replacements of a head or body literal, one for each statement."""
         if isinstance(node, _Simple):
-            return self.expand(node)
+            is_kept = (
+                isinstance(node, ast.body.BodySimpleLiteral)
+                and node.literal.sign == ast.literals.Sign.Single
+            )
+            return [node] if is_kept else self.expand(node)
         if isinstance(node, _TheoryAtom):
             return [self.expand_elements(node)]
         if isinstance(node, ast.head.HeadDisjunction):
             return self.expand_disjunction(node)
         assert isinstance(node, _Aggregate)
         node = self.expand_elements(node)
-        guards: Iterable[Any] = (node.left, node.right)
-        lefts, rights = (self.expand(g) if g is not None else [g] for g in guards)
-        return [
-            node.update(self.library, left=left, right=right)
-            for left, right in product(lefts, rights)
-        ]
+        copies = self.expand_guards(node)
+        if getattr(node, "sign", None) == ast.literals.Sign.Single and not any(
+            has_several_values(guard)
+            for copy in copies
+            for guard in (copy.left, copy.right)
+            if guard is not None
+        ):
+            return [node]
+        return copies
 
 
 def expand_pools(
@@ -127,7 +168,7 @@ def expand_pools(
 
     For example, ``p(f;2) :- q.`` becomes ``p(f) :- q.`` and ``p(2) :- q.``
     """
-    expander = _PoolExpander(context)
+    expander = PoolExpander(context.lib.library)
     if isinstance(statement, ast.statements.StatementOptimize):
         return [expander.expand_elements(statement)]
     heads: list[dict[str, Any]]
@@ -157,7 +198,7 @@ def expand_pools(
     body: list[list[list[Any]]] = []
     for literal in node.body:
         if isinstance(literal, ast.body.BodyConditionalLiteral):
-            body.append([expander.expand(literal)])
+            body.append([expander.expand_element(literal)])
         else:
             body.append([[new] for new in expander.expand_part(literal)])
     return [

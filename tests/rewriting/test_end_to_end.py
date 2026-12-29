@@ -332,6 +332,25 @@ class TestEndToEnd(unittest.TestCase):
                 "a :- not #count{ X : d(X) } < f(1;5).",
                 ["a"],
             ),
+            "negated literal with a variable": (
+                "r(X) :- d(X), not d(1;X+1).",
+                ["r(2)"],
+            ),
+            "undefined arithmetic": ("a :- X = b, not d(1;X+1).", ["a"]),
+            "undefined function": ("r(X) :- d(X), not d(f(1;X)).", ["r(2)"]),
+            "pool with an interval": ("a :- not d(1;1..2). r(1) :- not d(1;1..3).", ["r(1)"]),
+            "pool with an interval and a variable": (
+                "r(X) :- d(X), not f((1..X;X)) = _.",
+                ["r(2)"],
+            ),
+            "interval in the bound of a negated aggregate": (
+                "a :- not #count{ X : d(X) } < (3;1..2).",
+                ["a"],
+            ),
+            "negated condition": (
+                "r(N) :- N = #sum{ X : d(X), not d(1;X+1) }.",
+                ["r(2)"],
+            ),
             "several arities": ("r(X) :- X = f(1;1,2).", ["r(1) r(f(1,2))"]),
             "several arities in a value": (
                 "h(X) := f(X;2,3) :- d(X), X > 1. r(X) :- h(X) = _.",
@@ -380,14 +399,23 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
 
-    def test_negated_intervals_do_not_copy_rules(self):
-        """The number of rules is linear in the number of negated intervals."""
-        control = Control(Library(), ["0"])
-        body = ", ".join(f"not p({i}..{i + 1})" for i in range(20))
-        control.parse_string(f"p(1). a :- {body}.")
-        rules = control.get_rewritten_program().splitlines()
-        self.assertEqual(sum(rule.startswith("a :-") for rule in rules), 1)
-        self.assertEqual(sum(rule.startswith("AUX") for rule in rules), 20)
+    def test_negated_literals_do_not_copy_rules(self):
+        """The number of rules is linear in the number of negated intervals and pools."""
+        for literal in (
+            "not p({0}..{0}+1)",
+            "not p({0};{0}+1)",
+            "not #count{{ X : p(X) }} = ({0};{0}+1)",
+        ):
+            for rule in ("a :- {}.", "a :- #count{{ X : p(X), {} }} > 0."):
+                if "#count" in literal and "#count" in rule:
+                    continue
+                with self.subTest(literal=literal, rule=rule):
+                    control = Control(Library(), ["0"])
+                    body = ", ".join(literal.format(i) for i in range(20))
+                    control.parse_string("p(1). " + rule.format(body))
+                    rules = control.get_rewritten_program().splitlines()
+                    self.assertEqual(sum(r.startswith("a :-") for r in rules), 1)
+                    self.assertEqual(sum(r.startswith("AUX") for r in rules), 20)
 
     def test_undefined_constant_function_in_value(self):
         """A rule does not define a function if its value is an undefined function."""

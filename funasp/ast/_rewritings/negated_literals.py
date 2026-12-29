@@ -3,7 +3,7 @@ Rewriting of negated body literals.
 
 Single-negation body literals ``not l`` are rewritten into the conditional
 literal ``#false : l`` so that later unnesting of intensional functions inside
-them can use anonymous projections. Literals with an interval are left to
+them can use anonymous projections. Literals with a pool or interval are left to
 :mod:`~funasp.ast._rewritings.negated_conditions`.
 """
 

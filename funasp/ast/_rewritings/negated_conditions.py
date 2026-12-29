@@ -42,6 +42,9 @@ many negated literals a body has, while a copy of the statement for each case wo
 lead to exponentially many. Every interval is replaced separately, so that
 ``not p(f(1..2))`` holds if ``f(1)`` or ``f(2)`` is undefined.
 
+A pool is treated in the same way: ``not p(1;X)`` becomes ``not AUXi(X)`` with the rule
+``AUXi(X) :- p(1), p(X).`` This includes pools in the bounds of negated aggregates.
+
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
 variables. To get the result of the abbreviated aggregate:
@@ -75,6 +78,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
+from funasp.ast._rewritings.pools import PoolExpander
 from funasp.ast._rewritings.theory_atoms import TheoryAtom, TheoryAtomUnnester
 from funasp.ast._rewritings.types import StatementWithBody, SymbolSignature
 from funasp.util.ast import (
@@ -187,12 +191,8 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
     return result
 
 
-def _is_negated_interval(literal: ast.literals.Literal) -> bool:
-    """
-    Return whether a literal is a negated one with an interval.
-
-    Pools have been expanded before, so only intervals stand for several values.
-    """
+def _is_negated_with_several_values(literal: ast.literals.Literal) -> bool:
+    """Return whether a literal is a negated one with an interval or a pool."""
     return literal.sign == ast.literals.Sign.Single and has_several_values(literal)
 
 
@@ -445,7 +445,7 @@ class ConditionLifter:
 
     def _is_negated_aggregate(self, literal: ast.body.BodyLiteral) -> TypeIs[_BodyAtom]:
         """
-        Return whether the literal is a negated aggregate with a function in its bounds.
+        Return whether the literal is a negated aggregate with a function or pool in its bounds.
 
         This includes theory atoms with functions that are evaluated in the body.
         """
@@ -457,6 +457,8 @@ class ConditionLifter:
         if isinstance(literal, ast.body.BodyTheoryAtom):
             unnester = TheoryAtomUnnester(self.context, FreshVariableGenerator())
             return bool(unnester.body_equations(literal))
+        if len(PoolExpander(self.library).expand_guards(literal)) > 1:
+            return True
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.library, self.context.intensional_functions, FreshVariableGenerator()
         )
@@ -475,7 +477,11 @@ class ConditionLifter:
         """Replace a negated aggregate by an auxiliary atom with the same negation."""
         positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
         variables = _variables([literal]) & global_variables
-        rule_body: list[ast.body.BodyLiteral] = [positive]
+        rule_body: list[ast.body.BodyLiteral] = (
+            [positive]
+            if isinstance(positive, ast.body.BodyTheoryAtom)
+            else PoolExpander(self.library).expand_guards(positive)
+        )
         if variables:
             rule_body.extend(self._binding_literals(literal, [], body))
         atom = self._add_rule(literal.location, variables, rule_body)
@@ -570,13 +576,31 @@ class ConditionLifter:
     def _lift_condition(
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
     ) -> ast.literals.Literal:
-        """Lift a literal of a condition or body, where an interval has several values."""
-        if not _is_negated_interval(literal):
+        """
+        Lift a literal of a condition or body.
+
+        There, a negated literal holds if it does for one of its values.
+        """
+        if not _is_negated_with_several_values(literal):
             return self._lift(literal, condition, body)
         positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
         variables = _variables([literal])
-        binding = self._binding_literals(literal, condition, body) if variables else []
-        rule_body = [*self._for_all_values(positive, binding), *binding]
+        entries = PoolExpander(self.library).expand(positive)
+        # The rules added for an interval need the binding literals themselves.
+        has_interval = any(map(has_several_values, entries))
+        bound = set[str]().union(*map(self.bound_variables, entries))
+        binding = (
+            self._binding_literals(literal, condition, body)
+            if variables and (has_interval or not variables <= bound)
+            else []
+        )
+        rule_body: list[ast.body.BodyLiteral] = []
+        for entry in entries:
+            if has_several_values(entry):
+                rule_body.extend(self._for_all_values(entry, binding))
+            else:
+                rule_body.append(ast.body.BodySimpleLiteral(self.library, entry))
+        rule_body.extend(binding)
         atom = self._add_rule(literal.location, variables, rule_body)
         return atom.update(self.library, sign=literal.sign)
 
@@ -645,9 +669,9 @@ class ConditionLifter:
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
-        if isinstance(node, ast.body.BodySimpleLiteral) and _is_negated_interval(
-            node.literal
-        ):
+        if isinstance(
+            node, ast.body.BodySimpleLiteral
+        ) and _is_negated_with_several_values(node.literal):
             return node.update(
                 self.library, literal=self._lift_condition(node.literal, [], body)
             )
