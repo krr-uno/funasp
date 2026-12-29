@@ -7,7 +7,7 @@ in arguments, like ``g`` in ``f(g(X))``, and in conditions. Other terms, like
 ``y`` if no rule assigns it, are integer variables of clingcon. They must not be declared.
 
 A declared function is an intensional function even if no rule assigns it. It is undefined
-then. For complete programs, a warning says so, since declaring a variable of clingcon
+then. For complete programs, an info message says so, since declaring a variable of clingcon
 by mistake would silently disable the constraints over it.
 
 The values of a declared function are integers. An assignment of another value has no
@@ -67,7 +67,7 @@ def _declared_function(term: Any) -> SymbolSignature | None:
     return SymbolSignature(name.symbol.name, arity.symbol.number)
 
 
-def _warn_if_unassigned(
+def _report_if_unassigned(
     context: RewriteContext, function: SymbolSignature, term: Any
 ) -> None:
     """
@@ -82,7 +82,7 @@ def _warn_if_unassigned(
         and function not in context.integer_functions
     ):
         context.lib.clingo_logger.log(
-            MessageCode.Warn,
+            MessageCode.Info,
             f"no rule assigns the integer function {function.name}\\{function.arity}, "
             "so it is undefined",
             term.location,
@@ -120,7 +120,7 @@ def declare_integer_functions(
             if function is None:
                 message = f"expected a function like 'f\\1' in '&int' but got '{term}'"
                 raise RewritingException([SemanticError(term.location, message)])
-            _warn_if_unassigned(context, function, term)
+            _report_if_unassigned(context, function, term)
             context.integer_functions.add(function)
             context.intensional_functions.add(function)
     return []

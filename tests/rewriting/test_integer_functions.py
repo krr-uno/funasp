@@ -86,16 +86,16 @@ class TestIntegerFunctions(unittest.TestCase):
             with self.subTest(program):
                 self.assertEqual(models(program), expected)
 
-    def test_warning(self):
+    def test_unassigned_message(self):
         """Declared functions without a rule are reported if the program is complete."""
         program = r"&int{f\0, g\1}. &int{f\0, h\0}. {h := 1}. a :- f = 1."
         for is_complete, expected in (
             (
                 True,
                 [
-                    "<string>:1:6-9: warning: no rule assigns the integer function f\\0, "
+                    "<string>:1:6-9: info: no rule assigns the integer function f\\0, "
                     "so it is undefined",
-                    "<string>:1:11-14: warning: no rule assigns the integer function g\\1, "
+                    "<string>:1:11-14: info: no rule assigns the integer function g\\1, "
                     "so it is undefined",
                 ],
             ),
