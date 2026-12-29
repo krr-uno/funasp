@@ -444,6 +444,36 @@ class TestNegatedConditions(unittest.TestCase):
                 self.library = Library()  # Restart the numbering of AUX.
                 self.assertRewritten(program, rewritten)
 
+    def test_arithmetic_in_binding_literals(self):
+        """Literals bind the variables of their arithmetic terms only as in clingo."""
+        facts = "t(1..9). c(1..3). b(1..3). u(3,4). p(3). f(1) := 2. f(2) := 3. "
+        cases = {
+            "t(X+1)": [0, 1, 2, 4, 5, 6, 7, 8],
+            "t(-X), X < -7": [-9, -8],
+            "t(7-2*X)": [1, 2, -1, 0],
+            "t(X*Y), c(X), b(Y)": [1, 2],
+            "t(X+Y), c(X), b(Y)": [1, 2],
+            "t(X), t(X*Y), b(Y), X < 6": [1, 2, 4, 5],
+            "t(X), t(Y..X), b(Y), X < 6": [1, 2, 4, 5],
+            "t(X), t(f(Y)+X), b(Y), X < 6": [1, 2, 4, 5],
+            "t(|X|), c(X)": [1, 2],
+            "t(~X+9), c(X)": [1, 2],
+            "t(0*X+1), c(X)": [1, 2],
+            "t(X-X+1), c(X)": [1, 2],
+            "t(X+a), c(X)": [],
+            "u(Y,X+V), V = 2": [2],
+            "X = Y*Z, b(Y), c(Z), X < 6": [1, 2, 4],
+            "X = 1..Y, b(Y)": [1, 2],
+        }
+        for body, expected in cases.items():
+            with self.subTest(body):
+                program = f"{facts} a(X) :- {body}, not p(X..3). #show a/1."
+                atoms = [f"a({value})" for value in expected]
+                self.assertEqual(
+                    [sorted(model.split()) for model in self.models(program)],
+                    [sorted(atoms)],
+                )
+
     def test_assigned_by_lifted_aggregate(self):
         """The assigning aggregate may have negated conditions over functions too."""
         self.assertEqual(
