@@ -17,6 +17,12 @@ The equation for the value goes to the scope of the function:
   of clingcon do not support conditions that depend on the solution.)
 - Directives like ``&minimize`` cannot depend on a body, so the equation is
   always added to the condition, as in ``#minimize``.
+
+Arithmetic in the arguments of a term, as in ``&sum { x(X+1) } <= 3``, is undefined
+if ``X`` is not a number, for which clingcon reports an error. Hence, each outermost
+arithmetic expression in an argument is replaced by a variable, too. The equation
+``NUM = X+1`` goes to the same scope as the ones for functions. Other arithmetic
+expressions, like ``x+1`` over an integer variable ``x``, are left to clingcon.
 """
 
 from typing import Any, Iterable
@@ -32,6 +38,9 @@ from funasp.util.ast import (
     FreshVariableGenerator,
     RewritingException,
     SemanticError,
+    has_several_values,
+    is_number,
+    make_equation,
 )
 from funasp.util.iterables import map_none
 
@@ -120,6 +129,10 @@ class TheoryAtomUnnester:
         """Return whether a theory term is an intensional function term."""
         return theory_term_signature(term) in self.context.intensional_functions
 
+    def _is_clingcon(self, signature: SymbolSignature) -> bool:
+        """Return whether a theory atom is handled by clingcon."""
+        return self.context.theory is not None and signature in CLINGCON_ATOMS
+
     def _to_term(self, theory_term: Any) -> ast.terms.Term:
         """
         Convert a theory term into the clingo term with the same text.
@@ -141,16 +154,51 @@ class TheoryAtomUnnester:
                 self.library, str(theory_term), Logger(lambda _: None)
             )
         except RuntimeError:
-            message = f"invalid arguments of an intensional function: '{theory_term}'"
+            message = f"invalid arguments in a constraint: '{theory_term}'"
             raise RewritingException([SemanticError(location, message)]) from None
         result = relocate(term)
         assert isinstance(result, ast.terms.Term)
         return result
 
-    def _unnest_term(
+    def _evaluate_arithmetic(
         self, node: Any, transformer: UnnestFunctionsInLiteralsTransformer
     ) -> Any | None:
-        """Replace the functions in a theory term or guard by variables."""
+        """
+        Replace an arithmetic expression that may be undefined by a variable.
+
+        Returns None if the theory term is not such an expression. Intervals are left
+        to clingcon, which rejects them.
+        """
+        term = self._to_term(node)
+        if (
+            not isinstance(
+                term, ast.terms.TermBinaryOperation | ast.terms.TermUnaryOperation
+            )
+            or is_number(term)
+            or has_several_values(term)
+        ):
+            return None
+        term = transformer.unnest(term, outer=False) or term
+        variable = self.var_gen.fresh_variable(self.library, node.location, "NUM")
+        transformer.unnested_functions.append(
+            make_equation(self.library, node.location, variable, term)
+        )
+        return ast.theory.TheoryTermVariable(
+            self.library, node.location, variable.name, False
+        )
+
+    def _unnest_term(
+        self,
+        node: Any,
+        transformer: UnnestFunctionsInLiteralsTransformer,
+        is_clingcon: bool,
+        is_argument: bool = False,
+    ) -> Any | None:
+        """
+        Replace the functions in a theory term or guard by variables.
+
+        In constraints of clingcon, this includes the arithmetic in arguments.
+        """
         if self._is_intensional(node):
             variable = transformer.unnest(self._to_term(node), outer=False)
             assert isinstance(variable, ast.terms.TermVariable)
@@ -161,7 +209,20 @@ class TheoryAtomUnnester:
             node, ast.theory.TheoryTermSymbolic | ast.theory.TheoryTermVariable
         ):
             return None
-        return node.transform(self.library, self._unnest_term, transformer)
+        if (
+            is_clingcon
+            and is_argument
+            and isinstance(node, ast.theory.TheoryTermUnparsed)
+        ):
+            variable = self._evaluate_arithmetic(node, transformer)
+            if variable is not None:
+                return variable
+        is_argument = is_argument or isinstance(
+            node, ast.theory.TheoryTermFunction | ast.theory.TheoryTermTuple
+        )
+        return node.transform(
+            self.library, self._unnest_term, transformer, is_clingcon, is_argument
+        )
 
     def _unnest_element(
         self,
@@ -171,12 +232,13 @@ class TheoryAtomUnnester:
     ) -> ast.theory.TheoryAtomElement | None:
         """Rewrite an element, leaving equations for the body in ``outer``."""
         in_condition = has_own_scope(self.context, element, signature)
+        is_clingcon = self._is_clingcon(signature)
         transformer = self._transformer() if in_condition else outer
         terms = map_none(
             lambda term: (
                 None
                 if signature == ("show", 0) and _is_shown_signature(term)
-                else self._unnest_term(term, transformer)
+                else self._unnest_term(term, transformer, is_clingcon)
             ),
             element.tuple,
         )
@@ -204,7 +266,7 @@ class TheoryAtomUnnester:
         """
         Return the rewritten atom and the equations to add to the body.
 
-        The atom is None if it has no intensional functions.
+        The atom is None if nothing has been replaced.
         """
         signature = theory_atom_signature(atom)
         outer = self._transformer()
@@ -216,7 +278,7 @@ class TheoryAtomUnnester:
         if elements is not None:
             update["elements"] = elements
         if atom.right is not None:
-            right = self._unnest_term(atom.right, outer)
+            right = self._unnest_term(atom.right, outer, self._is_clingcon(signature))
             if right is not None:
                 update["right"] = right
         return (

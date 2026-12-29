@@ -182,6 +182,8 @@ Variables always have a value, but functions can be undefined:
   elements with an undefined function are left out, as in `#sum`.
 - Otherwise, a constraint in a body is false and a constraint in a head is not
   imposed if a function in it is undefined, as for the comparison `duration(T) <= 9`.
+- The same holds for undefined arithmetic in the name of a variable, like `start(T+1)`
+  if `T` is not a number.
 
 The values of the variables are printed together with the functions, and the
 options of clingcon are available (`funasp --help=3`). The values cannot be used

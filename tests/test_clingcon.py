@@ -114,6 +114,32 @@ EQUIVALENT = {
         "x:=1. &dom{0..1}=x(1). &dom{2}=y. &show{x/1}.",
         "fun_x(1). &dom{0..1}=x(1). &dom{2}=y. &show{x/1}.",
     ),
+    "undefined arithmetic in a name": (
+        "a:=c. b:=1. &dom{0..1}=x(2). &sum{x(a+1)} >= 5. &sum{x(b+1)} >= x(2).",
+        "fun_a(c). fun_b(1). &dom{0..1}=x(2).",
+    ),
+    "undefined arithmetic in a body": (
+        "p(1;c). &dom{0..1}=x(2). q(X) :- p(X), &sum{x(X+1)} >= 0.",
+        "p(1;c). &dom{0..1}=x(2). q(1).",
+    ),
+    "undefined arithmetic in a negated constraint": (
+        "p(1;c). &dom{0..1}=x(2). q(X) :- p(X), not &sum{x(X+1)} >= 1.",
+        "p(1;c). &dom{0..1}=x(2). q(c). q(1) :- &sum{x(2)} <= 0.",
+    ),
+    "undefined arithmetic in an element with condition": (
+        "p(1;c). &dom{0..1}=x(2). &dom{0..2}=y. &sum{x(X+1) : p(X)} = y.",
+        "p(1;c). &dom{0..1}=x(2). &dom{0..2}=y. &sum{x(2)} = y.",
+    ),
+    "nested arithmetic in names": (
+        "f(1):=2. p(1). &dom{0..1}=x(4,g(3),1). &sum{x((f(X)+0)*2,g(f(X)+X),2-1)} >= 1 :- p(X).",
+        "fun_f(1,2). p(1). &dom{1}=x(4,g(3),1).",
+    ),
+    "function and arithmetic binding other variables": (
+        """p(1;c). q(1). &dom{0..1}=x(2). g(Y):=1 :- q(Y).
+        s(g(X)) :- p(X), q(Y), not &sum{x(g(Y)+X)} >= 1.""",
+        """p(1;c). q(1). &dom{0..1}=x(2). fun_g(1,1).
+        s(1) :- &sum{x(2)} <= 0.""",
+    ),
     "names that are not functions": (
         '&dom{1..2}=(a,1). &dom{0..1}="s". &dom{3}=y. &sum{(a,1)} > "s".',
         '&dom{1..2}=(a,1). &dom{0..1}="s". &dom{3}=y. &sum{(a,1)} > "s".',
@@ -259,6 +285,11 @@ class TestClingcon(unittest.TestCase):
                 with self.assertRaises(RewritingException) as context:
                     funasp_models(program)
                 self.assertIn(expected, str(context.exception))
+
+    def test_interval(self):
+        """Intervals in names are rejected as in clingcon."""
+        with self.assertRaisesRegex(RuntimeError, "rewriting failed"):
+            funasp_models("&sum{x(1..2)}=1.")
 
     def test_app(self):
         """The application prints variables and passes options to clingcon."""
