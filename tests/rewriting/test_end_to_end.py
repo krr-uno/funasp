@@ -435,6 +435,7 @@ class TestEndToEnd(unittest.TestCase):
         facts = "p(3). q(1..2). f(2) := 7. #show a/1. "
         count = "#count{ Y : q(Y) }"
         unknown = "X = #count{ Y : q(Y), not p(Y+1) }"
+        below = "#count{ A : q(A), A < V }"
         cases = {
             "variable": (f"a(X) :- X = {count}, not p(X..3).", ["a(2)"]),
             "sum": (f"a(X) :- X+1 = {count}, not p(X..3).", ["a(1)"]),
@@ -459,6 +460,16 @@ class TestEndToEnd(unittest.TestCase):
                 ["a(7)"],
             ),
             "own aggregate": (f"a(X) :- {unknown}, X < 5.", ["a(1)"]),
+            "two aggregates and an equation": (
+                "a(X) :- V = W, W+X = f(Y), q(W), q(Z), not p(X..Z), "
+                f"X = {below}, Z = {below}.",
+                [""],
+            ),
+            "two aggregates and an equation between tuples": (
+                f"a(V) :- (V,W+X) = (W,3), q(W), X = {below}, Z = {below}, "
+                "not p(X+1..Z+1).",
+                ["a(2)"],
+            ),
             "equation with the own aggregate": (
                 f"a(X) :- {unknown}, Z = X+1, Z < 5.",
                 ["a(1)"],

@@ -533,6 +533,7 @@ class TestNegatedConditions(unittest.TestCase):
             "t(X-X+1), c(X)": [1, 2],
             "t(X+a), c(X)": [],
             "u(Y,X+V), V = 2": [2],
+            "u(Y,Z+V), V = 2, X = Z-1": [1],
             "X = Y*Z, b(Y), c(Z), X < 6": [1, 2, 4],
             "X = 1..Y, b(Y)": [1, 2],
         }

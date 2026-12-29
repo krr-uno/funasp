@@ -789,7 +789,13 @@ class ConditionLifter:
             if isinstance(lit, _Aggregate) and id(lit) not in self.extracting
         ]
         needed = _variables([literal])
-        assumed: set[str] = set()
+        own: set[str] = set()
+        if isinstance(literal, _BodyAtom):
+            # The other variables are local to the elements.
+            needed &= self.global_names
+            # An aggregate that gets its own rule binds the variables it assigns.
+            own = assigned_variables(literal) - _variables(literal.elements)
+        assumed = set(own)
         if not is_exact:
             needed |= _variables(positive)
             assumed = assumed.union(*map(assigned_variables, body))
@@ -831,7 +837,7 @@ class ConditionLifter:
             needed |= _variables(new_equations)
             needed |= _variables(lit for lit, _ in new_aggregates) & self.global_names
         literals = [*relevant, *equations]
-        bound = self._closure(literals, set(), is_exact=is_exact)
+        bound = self._closure(literals, own, is_exact=is_exact)
         assignments: list[_Aggregate] = []
         for _ in range(len(selected)):
             for aggregate, names in selected:
