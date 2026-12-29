@@ -6,16 +6,17 @@ plain clingo AST with prefixed atoms (``a := 1`` becomes ``Fa(1)``). This
 pipeline turns that purely syntactic encoding into a semantically correct
 ASP program, mirroring the old FASP-node pipeline:
 
-1. Per statement: rewrite ``#some`` assignments, normalize aggregate
+1. Per statement: expand pools, rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
-   signatures and the names of constants.
+   signatures, the names of constants, and the declarations of integer functions.
 2. Per statement: move arguments of ``#some`` assignments that may be undefined to the
-   body, expand pools that contain intensional functions, lift negated condition literals over intensional functions into
-   auxiliary rules, add rules deriving the function terms that may be assigned, unnest intensional functions, rename parser prefixes to the
-   configured prefix, rewrite functional equalities into prefixed literals,
-   let the theory solver rewrite its theory atoms,
-   run clingo's statement rewriting, and restore the prefixed literals whose
-   unpooled arity is not intensional. Constants and the parameters of the
+   body, check that constraints only have integer functions, ignore assignments
+   of other values to integer functions, lift negated condition literals over intensional
+   functions into auxiliary rules, add rules deriving the function terms that may be
+   assigned, unnest intensional functions, rename parser prefixes to the configured
+   prefix, rewrite functional equalities into prefixed literals, let the theory solver
+   rewrite its theory atoms, and run clingo's statement rewriting. Constants and the
+   parameters of the
    current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints to the program parts that assign the functions.
    Add constraints telling clasp which functions are surely defined where the program
@@ -26,6 +27,7 @@ from functools import partial
 from typing import Iterable
 
 from clingo_funasp import ast
+from clingo_funasp.symbol import SymbolType
 
 from funasp.ast import Statement
 
@@ -35,11 +37,15 @@ from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
 from .constraints import ProgramParts
 from .context import RewriteContext
+from .integer_functions import (
+    check_constraints,
+    declare_integer_functions,
+    restrict_integer_functions,
+)
 from .negated_conditions import lift_negated_conditions
 from .negated_literals import rewrite_negated_body_literals
 from .pools import expand_pools
 from .prefixes import rename_prefixes
-from .restore import restore_non_intensional_functions
 from .show_assignments import select_shown_functions
 from .some_assignments import (
     bind_some_arguments,
@@ -65,6 +71,30 @@ def clingo_rewrite_wrapper(
         context.lib.clear_processing_statement()
 
 
+def _is_plain_fact(statement: ast.statements.Statement) -> bool:
+    """
+    Return whether a statement is a fact that no step of the pipeline changes.
+
+    These are facts like ``edge(1,2).`` Large instances consist of them. Other names in
+    the arguments could be functions or constants.
+    """
+    if not isinstance(statement, ast.statements.StatementRule) or statement.body:
+        return False
+    head = statement.head
+    if not isinstance(head, ast.head.HeadSimpleLiteral):
+        return False
+    literal = head.literal
+    return (
+        isinstance(literal, ast.literals.LiteralSymbolic)
+        and literal.sign == ast.literals.Sign.NoSign
+        and isinstance(literal.atom, ast.terms.TermSymbolic)
+        and all(
+            argument.type in (SymbolType.Number, SymbolType.String)
+            for argument in literal.atom.symbol.arguments
+        )
+    )
+
+
 def rewrite_statements(
     context: RewriteContext,
     statements: Iterable[Statement],
@@ -77,10 +107,16 @@ def rewrite_statements(
     uniqueness constraints are appended as additional wrapped statements.
     """
     new_statements: list[Statement] = []
+    rewritable: list[Statement] = []
     parts = ProgramParts(context)
     for stmt in statements:
+        new_statements.append(stmt)
+        if _is_plain_fact(stmt.original):
+            continue
+        rewritable.append(stmt)
         if isinstance(stmt.original, ast.statements.StatementProgram):
             parts.enter(stmt.original)
+        stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(rewrite_some_assignments, context))
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))
         stmt.rewrite(partial(rewrite_negated_body_literals, context))
@@ -93,7 +129,8 @@ def rewrite_statements(
             context.constants.add(stmt.original.name)
         if isinstance(stmt.original, ast.statements.StatementTheory):
             context.add_theory(stmt.original)
-        new_statements.append(stmt)
+    for stmt in rewritable:
+        stmt.rewrite(partial(declare_integer_functions, context))
 
     def finish(stmt: Statement) -> None:
         """Apply the steps that turn functions into prefixed atoms."""
@@ -102,24 +139,24 @@ def rewrite_statements(
         stmt.rewrite(partial(prefix_comparisons, context))
         stmt.rewrite(partial(rewrite_theory_atoms, context))
         stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
-        stmt.rewrite(partial(restore_non_intensional_functions, context))
 
     context.set_program_parameters(())
     parts.restart()
-    for stmt in new_statements:
+    for stmt in rewritable:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
             parts.enter(stmt.original)
         if is_some_assignment(stmt.original):
             stmt.rewrite(partial(bind_some_arguments, context))
-        stmt.rewrite(partial(expand_pools, context))
+        stmt.rewrite(partial(check_constraints, context))
+        stmt.rewrite(partial(restrict_integer_functions, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(derive_assigned_terms, context, parts))
     parts.select_guarantees()
     context.set_program_parameters(())
     parts.restart()
     parts.enter_final()
-    for stmt in new_statements:
+    for stmt in rewritable:
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
             parts.enter(stmt.original)

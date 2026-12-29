@@ -1,7 +1,5 @@
 """
-Unit tests for ``funasp.ast._rewritings.unnesting`` paths that the integrated
-pipeline cannot reach (negated body literals are converted to conditional
-literals before unnesting runs there).
+Unit tests for ``funasp.ast._rewritings.unnesting``.
 """
 
 import unittest
@@ -12,6 +10,8 @@ from clingo_funasp.core import Location, Position
 from funasp.ast import RewriteContext, parse_string
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
+from funasp.ast._rewritings.negated_literals import rewrite_negated_body_literals
+from funasp.ast._rewritings.pools import expand_pools
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.ast._rewritings.unnesting import unnest_statement
 from funasp.core import Library
@@ -24,7 +24,7 @@ class TestUnnestStatement(unittest.TestCase):
         self.lib = Library()
 
     def unnest(self, code: str, intensional: set[str]) -> list[str]:
-        """Parse a program and unnest each statement directly."""
+        """Parse a program and unnest each statement after the steps it relies on."""
         context = RewriteContext(
             self.lib,
             "F",
@@ -35,9 +35,11 @@ class TestUnnestStatement(unittest.TestCase):
         )
         statements = parse_string(self.lib, code)
         return [
-            str(new)
+            str(
+                unnest_statement(context, rewrite_negated_body_literals(context, new))
+            )
             for s in statements[1:]
-            for new in unnest_statement(context, s.original)
+            for new in expand_pools(context, s.original)
         ]
 
     def test_negated_body_literal(self):
@@ -45,13 +47,6 @@ class TestUnnestStatement(unittest.TestCase):
         self.assertEqual(
             self.unnest("p(X) :- q(X); not r(f(X)).", {"f/1"}),
             ["p(X) :- q(X); #false: r(FUN), f(X)=FUN."],
-        )
-
-    def test_negated_body_literal_no_change(self):
-        """A negated body literal without intensional functions is unchanged."""
-        self.assertEqual(
-            self.unnest("p(X) :- q(X); not r(X).", {"f/1"}),
-            ["p(X) :- q(X); not r(X)."],
         )
 
     def test_theory_atoms(self):
@@ -99,7 +94,7 @@ class TestUnnestStatement(unittest.TestCase):
         )
         for statement in statements[1:]:
             with self.subTest(statement=str(statement.original)):
-                (new,) = unnest_statement(context, statement.original)
+                new = unnest_statement(context, statement.original)
                 self.assertIs(new, statement.original)
 
     def test_directives(self):

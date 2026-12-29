@@ -3,13 +3,13 @@ Unit tests for
 ``funasp.ast._rewritings.some_assignments.rewrite_some_assignments``.
 
 The function rewrites the parser's ``FS``-marked ``#some`` head aggregate into
-a choice with a count guard, producing one statement per pool entry on the
-left guard.
+a choice with a count guard. Pools are expanded before.
 """
 
 import unittest
 
 from funasp.ast import RewriteContext, parse_string
+from funasp.ast._rewritings.pools import expand_pools
 from funasp.ast._rewritings.some_assignments import (
     bind_some_arguments,
     rewrite_some_assignments,
@@ -30,7 +30,8 @@ class TestRewriteSomeAssignments(unittest.TestCase):
         result: list[str] = []
         for statement in statements[1:]:
             result.extend(
-                str(s) for s in rewrite_some_assignments(context, statement.original)
+                str(rewrite_some_assignments(context, new))
+                for new in expand_pools(context, statement.original)
             )
         return result
 
@@ -56,21 +57,21 @@ class TestRewriteSomeAssignments(unittest.TestCase):
         context = RewriteContext(self.lib, "F")
         context.intensional_functions |= {*functions}
         return [
-            str(bound)
+            str(bind_some_arguments(context, rewrite_some_assignments(context, new)))
             for statement in parse_string(self.lib, code)[1:]
-            for rewritten in rewrite_some_assignments(context, statement.original)
-            for bound in bind_some_arguments(context, rewritten)
+            for new in expand_pools(context, statement.original)
         ]
 
     def test_bind_some_arguments(self):
         """Arguments that may not have exactly one value are moved to the body."""
         cases = {
             "f((1;3)*2,X) := #some{a} :- p(X).": [
-                "{ Ff(ARG,X,a) } = 1 :- ARG=(1;3)*2; #count { a } >= 1; p(X)."
+                "{ Ff(ARG,X,a) } = 1 :- ARG=1*2; #count { a } >= 1; p(X).",
+                "{ Ff(ARG,X,a) } = 1 :- ARG=3*2; #count { a } >= 1; p(X).",
             ],
             "f(1..2,g((1;3));7) := #some{a}.": [
-                "{ Ff(ARG,ARG2,a) } = 1 :- "
-                "ARG=1..2; ARG2=g((1;3)); #count { a } >= 1.",
+                "{ Ff(ARG,g(1),a) } = 1 :- ARG=1..2; #count { a } >= 1.",
+                "{ Ff(ARG,g(3),a) } = 1 :- ARG=1..2; #count { a } >= 1.",
                 "{ Ff(7,a) } = 1 :- #count { a } >= 1.",
             ],
             "f(1..ARG) := #some{a} :- p(ARG).": [

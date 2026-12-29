@@ -7,6 +7,7 @@
 #const capacity = 10.
 
 item(1..5).
+&int { weight\1, value\1 }.
 weight(1) := 2.    value(1) := 3.
 weight(2) := 3.    value(2) := 4.
 weight(3) := 4.    value(3) := 5.

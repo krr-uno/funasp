@@ -140,20 +140,42 @@ def parameter_terms(
 
 
 def _intensional_functions(
-    context: RewriteContext, value: AST
+    context: RewriteContext, value: AST, *, ground: bool = False
 ) -> list[ast.terms.TermFunction]:
     """
-    Return the outermost terms over intensional functions with arguments in a value.
+    Return the outermost terms over intensional functions in a value.
+
+    Terms without variables, like ``g`` or ``f(1)``, cannot bind anything. They are only
+    included if ``ground`` is true.
     """
+    library = context.lib.library
     result: list[ast.terms.TermFunction] = []
 
-    def visit(node: AST) -> None:
-        if isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+    def visit_symbol(value: symbol.Symbol, location: Any) -> None:
+        if value.type not in (symbol.SymbolType.Function, symbol.SymbolType.Tuple):
             return
-        if isinstance(node, ast.terms.TermFunction) and any(
-            SymbolSignature(node.name, len(entry.arguments))
-            in context.intensional_functions
-            for entry in node.pool
+        arguments = value.arguments
+        if value.type == symbol.SymbolType.Function and (
+            SymbolSignature(value.name, len(arguments)) in context.intensional_functions
+        ):
+            terms = [ast.terms.TermSymbolic(library, location, a) for a in arguments]
+            entry = ast.terms.ArgumentTuple(library, terms)
+            result.append(
+                ast.terms.TermFunction(library, location, value.name, [entry])
+            )
+            return
+        for argument in arguments:
+            visit_symbol(argument, location)
+
+    def visit(node: AST) -> None:
+        if isinstance(node, ast.terms.TermVariable):
+            return
+        if isinstance(node, ast.terms.TermSymbolic):
+            if ground:
+                visit_symbol(node.symbol, node.location)
+            return
+        if isinstance(node, ast.terms.TermFunction) and (
+            term_signature(node) in context.intensional_functions
         ):
             result.append(node)
             return
@@ -364,7 +386,7 @@ def _guarantee(
     function, (*arguments, value), _ = assignments[0]
     values: list[ast.terms.TermFunction] = []
     if isinstance(head, ast.head.HeadSimpleLiteral):
-        values = _intensional_functions(context, value)
+        values = _intensional_functions(context, value, ground=True)
         if len(assignments) != 1 or not is_total(value):
             return None
     elif (
@@ -460,8 +482,7 @@ def _weaker_body(
         else:
             kept.append(literal)
     if not terms or any(
-        len(term.pool) != 1
-        or any(_intensional_functions(context, a) for a in term.pool[0].arguments)
+        any(_intensional_functions(context, a) for a in term.pool[0].arguments)
         for term in terms
     ):
         return None

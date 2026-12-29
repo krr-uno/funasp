@@ -9,6 +9,7 @@
 machine(1..2).
 task(a;b;c).
 
+&int { duration\2 }.
 duration(a,1) := 3.    duration(a,2) := 4.
 duration(b,1) := 1.    duration(b,2) := 6.
 duration(c,1) := 5.    duration(c,2) := 5.

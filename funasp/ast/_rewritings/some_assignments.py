@@ -12,9 +12,9 @@ i.e. exactly one value is chosen whenever at least one candidate exists.
 The ``FS`` marker is unambiguous: user-written function names cannot start
 with an uppercase letter, so ``F`` + name never yields ``FS...``.
 
-Each function on the left gets its own choice. A pool ``f(a;b)`` yields one rule
-for each entry. This step runs before the prefix renaming pass, so the marker is
-always the parser's literal ``FS``.
+Each function on the left gets its own choice. Pools like ``f(a;b)`` were expanded
+before. This step runs before the prefix renaming pass, so the marker is always the
+parser's literal ``FS``.
 
 Once the intensional functions are known, ``bind_some_arguments`` moves the arguments
 that may have several values or none to the body, so that ``f(X+1) := #some{ ... }``
@@ -68,18 +68,12 @@ def is_some_assignment(statement: ast.statements.Statement) -> bool:
 
 def rewrite_some_assignments(
     context: RewriteContext, statement: ast.statements.Statement
-) -> list[ast.statements.Statement]:
-    """Rewrite a ``#some`` assignment head into choices with a guard body.
-
-    Returns one statement per pool entry on the left guard, so an unpooled
-    term yields a single statement and ``f(a;b) := #some{...}`` yields one
-    statement for ``f(a)`` and one for ``f(b)``. Non-``#some`` statements pass
-    through unchanged as a one-element list.
-    """
+) -> ast.statements.Statement:
+    """Rewrite a ``#some`` assignment into a choice, leaving others unchanged."""
 
     term = _some_term(statement)
     if term is None:
-        return [statement]
+        return statement
     assert isinstance(statement, ast.statements.StatementRule)
     head = statement.head
     assert isinstance(head, ast.head.HeadAggregate)
@@ -88,20 +82,18 @@ def rewrite_some_assignments(
     assert head.right is None
 
     name = PARSER_PREFIX + term.name[len(SOME_PREFIX) :]
-    return [
-        _rewrite_some_pool_entry(context, statement, head, name, entry.arguments)
-        for entry in term.pool
-    ]
+    (entry,) = term.pool
+    return _rewrite_some(context, statement, head, name, entry.arguments)
 
 
-def _rewrite_some_pool_entry(
+def _rewrite_some(
     context: RewriteContext,
     statement: ast.statements.StatementRule,
     head: ast.head.HeadAggregate,
     name: str,
     arguments: Sequence[ast.terms.Term | ast.terms.Projection],
 ) -> ast.statements.Statement:
-    """Build the choice statement for a single pool entry of a ``#some`` head."""
+    """Build the choice statement for a ``#some`` head."""
 
     library = context.lib.library
 
@@ -169,7 +161,7 @@ def _rewrite_some_pool_entry(
 
 def bind_some_arguments(
     context: RewriteContext, statement: ast.statements.Statement
-) -> list[ast.statements.Statement]:
+) -> ast.statements.Statement:
     """
     Move the arguments of a rewritten ``#some`` assignment to the body where needed.
 
@@ -223,11 +215,9 @@ def bind_some_arguments(
         equation = make_equation(library, head.location, variable, variable)
         equations.append(ast.body.BodySimpleLiteral(library, equation))
     if not equations:
-        return [statement]
-    return [
-        statement.update(
-            library,
-            head=head.update(library, elements=elements),
-            body=[*equations, *statement.body],
-        )
-    ]
+        return statement
+    return statement.update(
+        library,
+        head=head.update(library, elements=elements),
+        body=[*equations, *statement.body],
+    )

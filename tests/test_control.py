@@ -83,6 +83,12 @@ class TestControl(unittest.TestCase):
                 [[base], [step[0]], [step[1]]],
                 ["f(0)=0 f(1)=1 f(2)=2 g=2"],
             ),
+            "auxiliary atom for an aggregate": (
+                "#show f\\1. q(1..2). p(1). #program step(t). q(t+10). "
+                "f(t) := N :- N = #count{ X : q(X) }, not p(N..N+1).",
+                [[base], [step[0]], [step[1]]],
+                ["f(1)=3 f(2)=4"],
+            ),
         }
         for name, (program, calls, expected) in cases.items():
             with self.subTest(name):
