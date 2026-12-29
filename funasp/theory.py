@@ -14,26 +14,14 @@ from clingo_funasp.control import Control as ClingoControl
 from clingo_funasp.theory import Theory
 
 from funasp.ast import Statement
-from funasp.ast._rewritings.theory_atoms import theory_atom_signature, theory_atoms
+from funasp.ast._rewritings.theory_atoms import (
+    CLINGCON_ATOMS,
+    theory_atom_signature,
+    theory_atoms,
+)
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.core import Library
 from funasp.util.ast import RewritingException, SemanticError
-
-_CLINGCON_ATOMS = {
-    SymbolSignature(name, 0)
-    for name in (
-        "diff",
-        "disjoint",
-        "distinct",
-        "dom",
-        "heuristic",
-        "maximize",
-        "minimize",
-        "nsum",
-        "show",
-        "sum",
-    )
-}
 
 
 def create_clingcon(library: Library) -> Theory | None:
@@ -86,7 +74,7 @@ def uses_clingcon(
         atom
         for statement in statements
         for atom in theory_atoms(statement.original)
-        if theory_atom_signature(atom) in _CLINGCON_ATOMS - defined
+        if theory_atom_signature(atom) in CLINGCON_ATOMS - defined
     ]
     if atoms and not is_installed:
         raise RewritingException(

@@ -41,24 +41,24 @@ EQUIVALENT = {
         "p(1..2). {q(1)}. &dom{0..3}=x. &sum{ x : p(_); 1 : q(X), p(X;2) } = y.",
     ),
     "guard": (
-        "{f:=1..2}. &dom{0..3}=x. &sum{x} <= f.",
+        "&int{f\\0}. {f:=1..2}. &dom{0..3}=x. &sum{x} <= f.",
         "{fun_f(1..2)}1. &dom{0..3}=x. &sum{x} <= F :- fun_f(F).",
     ),
     "element without condition": (
-        "{f:=1..2}. &dom{0..3}=x. a :- &sum{x;f} <= 3.",
+        "&int{f\\0}. {f:=1..2}. &dom{0..3}=x. a :- &sum{x;f} <= 3.",
         "{fun_f(1..2)}1. &dom{0..3}=x. a :- &sum{x;F} <= 3, fun_f(F).",
     ),
     "negated guard": (
-        "{f:=1..2}. &dom{0..3}=x. a(X) :- X=0..1, not &sum{x} <= f+X.",
+        "&int{f\\0}. {f:=1..2}. &dom{0..3}=x. a(X) :- X=0..1, not &sum{x} <= f+X.",
         """{fun_f(1..2)}1. &dom{0..3}=x. a(X) :- X=0..1, not aux(X).
         aux(X) :- X=0..1, &sum{x} <= F+X, fun_f(F).""",
     ),
     "doubly negated element": (
-        "{f:=1..2}. &dom{0..3}=x. a :- not not &sum{x;f} <= 3.",
+        "&int{f\\0}. {f:=1..2}. &dom{0..3}=x. a :- not not &sum{x;f} <= 3.",
         "{fun_f(1..2)}1. &dom{0..3}=x. a :- &sum{x;F} <= 3, fun_f(F).",
     ),
     "element with condition": (
-        "t(1..2). {f(X):=1..2 : t(X)}. &dom{0..2}=x. &sum{ f(X)*x : t(X) } = y.",
+        "&int{f\\1}. t(1..2). {f(X):=1..2 : t(X)}. &dom{0..2}=x. &sum{ f(X)*x : t(X) } = y.",
         """t(1..2). {fun_f(X,1..2)}1 :- t(X). &dom{0..2}=x.
         &sum{ F*x : t(X), fun_f(X,F) } = y.""",
     ),
@@ -70,7 +70,7 @@ EQUIVALENT = {
         &sum{ x : t(X), not aux(X) } = y.""",
     ),
     "negated condition bound by a function in the head": (
-        "f(1):=3. q(1). a. &dom{0..4}=x. &sum{x} >= f(X) :- a : not t(X+Y), q(Y). t(0).",
+        "&int{f\\1}. f(1):=3. q(1). a. &dom{0..4}=x. &sum{x} >= f(X) :- a : not t(X+Y), q(Y). t(0).",
         "fun_f(1,3). q(1). a. &dom{0..4}=x. &sum{x} >= 3. t(0).",
     ),
     "pool in a condition": (
@@ -85,21 +85,60 @@ EQUIVALENT = {
         &sum{load(B)} > load(A) :- fun_other(B), fun_best(A).""",
     ),
     "nested functions and arithmetic": (
-        """t(1..2). d(1):=2. d(3):=1. n(1):=3. n(2):=1. &dom{0..3}=x(T) :- t(T).
+        """&int{d\\1}. t(1..2). d(1):=2. d(3):=1. n(1):=3. n(2):=1. &dom{0..3}=x(T) :- t(T).
         &sum{x(T)} >= d(n(T)+1-1)+T-1 :- t(T).""",
         """t(1..2). fun_d(1,2). fun_d(3,1). fun_n(1,3). fun_n(2,1).
         &dom{0..3}=x(T) :- t(T). &sum{x(T)} >= D+T-1 :- t(T), fun_n(T,N), fun_d(N,D).""",
     ),
     "constraints without conditions on the solution": (
-        """t(1..2). {d(T):=1..2}=1 :- t(T). &dom{0..d(T)}=x(T) :- t(T).
+        """&int{d\\1}. t(1..2). {d(T):=1..2}=1 :- t(T). &dom{0..d(T)}=x(T) :- t(T).
         a(T) :- t(T), &nsum{d(T)*x(T)} >= 3. &disjoint{x(1)@1;x(2)@d(1)}.""",
         """t(1..2). {fun_d(T,1..2)}=1 :- t(T). &dom{0..D}=x(T) :- fun_d(T,D).
         a(T) :- fun_d(T,D), &nsum{D*x(T)} >= 3.
         &disjoint{x(1)@1;x(2)@D} :- fun_d(1,D).""",
     ),
+    "values of integer functions": (
+        r"""&int{f\1}. p(1,2). p(2,a). f(X):=Y :- p(X,Y). &dom{0..3}=x.
+        &sum{x} >= f(X) :- p(X,_).""",
+        "p(1,2). p(2,a). fun_f(1,2). &dom{0..3}=x. &sum{x} >= 2.",
+    ),
+    "declared function without a rule": (
+        r"&int{f\0}. &dom{0..1}=x. &sum{x} >= f. a :- not &sum{f} >= 0.",
+        "&dom{0..1}=x. a.",
+    ),
+    "function in show": (
+        "f:=x. &dom{0..1}=x. &dom{1}=y. &show{f}.",
+        "fun_f(x). &dom{0..1}=x. &dom{1}=y. &show{x}.",
+    ),
     "show": (
         "x:=1. &dom{0..1}=x(1). &dom{2}=y. &show{x/1}.",
         "fun_x(1). &dom{0..1}=x(1). &dom{2}=y. &show{x/1}.",
+    ),
+    "undefined arithmetic in a name": (
+        "a:=c. b:=1. &dom{0..1}=x(2). &sum{x(a+1)} >= 5. &sum{x(b+1)} >= x(2).",
+        "fun_a(c). fun_b(1). &dom{0..1}=x(2).",
+    ),
+    "undefined arithmetic in a body": (
+        "p(1;c). &dom{0..1}=x(2). q(X) :- p(X), &sum{x(X+1)} >= 0.",
+        "p(1;c). &dom{0..1}=x(2). q(1).",
+    ),
+    "undefined arithmetic in a negated constraint": (
+        "p(1;c). &dom{0..1}=x(2). q(X) :- p(X), not &sum{x(X+1)} >= 1.",
+        "p(1;c). &dom{0..1}=x(2). q(c). q(1) :- &sum{x(2)} <= 0.",
+    ),
+    "undefined arithmetic in an element with condition": (
+        "p(1;c). &dom{0..1}=x(2). &dom{0..2}=y. &sum{x(X+1) : p(X)} = y.",
+        "p(1;c). &dom{0..1}=x(2). &dom{0..2}=y. &sum{x(2)} = y.",
+    ),
+    "nested arithmetic in names": (
+        "f(1):=2. p(1). &dom{0..1}=x(4,g(3),1). &sum{x((f(X)+0)*2,g(f(X)+X),2-1)} >= 1 :- p(X).",
+        "fun_f(1,2). p(1). &dom{1}=x(4,g(3),1).",
+    ),
+    "function and arithmetic binding other variables": (
+        """p(1;c). q(1). &dom{0..1}=x(2). g(Y):=1 :- q(Y).
+        s(g(X)) :- p(X), q(Y), not &sum{x(g(Y)+X)} >= 1.""",
+        """p(1;c). q(1). &dom{0..1}=x(2). fun_g(1,1).
+        s(1) :- &sum{x(2)} <= 0.""",
     ),
     "names that are not functions": (
         '&dom{1..2}=(a,1). &dom{0..1}="s". &dom{3}=y. &sum{(a,1)} > "s".',
@@ -187,7 +226,7 @@ class TestClingcon(unittest.TestCase):
             with self.subTest(translate=translate):
                 control = Control(Library(), ["0"])
                 control.parse_string(
-                    "c(1):=3. c(2):=1. &dom{0..2}=n(X) :- X=1..2. "
+                    "&int{c\\1}. c(1):=3. c(2):=1. &dom{0..2}=n(X) :- X=1..2. "
                     "&sum{n(1);n(2)} >= 3. &minimize{c(X)*n(X) : X=1..2}."
                 )
                 control.clingo_control.config.clingcon.translate_opt.value = translate
@@ -198,7 +237,7 @@ class TestClingcon(unittest.TestCase):
     def test_program_parts(self):
         """Constraints can be added and solved in several steps."""
         control = Control(Library(), ["0"])
-        control.parse_string("f:=1. #program step(t). g(t):=t.")
+        control.parse_string("&int{f\\0, g\\1}. f:=1. #program step(t). g(t):=t.")
         control.parse_string("&dom{0..3}=x. #program step(t). &sum{x} >= g(t)+f.")
         number = lambda n: Number(control.library.library, n)
         control.ground()
@@ -206,6 +245,15 @@ class TestClingcon(unittest.TestCase):
         for step, expected in ((1, 2), (2, 1)):
             control.ground([("step", [number(step)])])
             self.assertEqual(len(list(control.solve())), expected)
+
+    def test_integer_functions_in_parts(self):
+        """Declarations are kept for later calls."""
+        control = Control(Library(), ["0"])
+        control.parse_string(r"&int { f\0 }.")
+        control.parse_string("{f:=(1;a)}=1. &dom{0..2}=x.")
+        control.parse_string("&sum{x} >= f.")
+        control.ground()
+        self.assertEqual(sorted(map(str, control.solve())), ["f=1 x=1", "f=1 x=2"])
 
     def test_statistics(self):
         """The statistics of clingcon are passed to the callback."""
@@ -228,13 +276,20 @@ class TestClingcon(unittest.TestCase):
         cases = {
             "a.\n&sum{x,1}=1.": "2:1-13: error: Invalid Syntax: theory elements",
             "a.\n&sum(1;2){x}=1.": "2:1-15: error: names of theory atoms cannot be pooled",
-            "f(1):=1.\n&sum{f({a})}=1.": "2:6-12: error: invalid arguments",
+            "f(1):=1. &int{f\\1}.\n&sum{f({a})}=1.": "2:6-12: error: invalid arguments",
+            "f:=1.\n&sum{x} <= 2*f.": "2:14-15: error: function 'f\\0' must be an integer",
+            "g(1):=1.\na :- not &sum{(g(1)+1)*x} = 1.": "2:16-20: error: function 'g\\1'",
         }
         for program, expected in cases.items():
             with self.subTest(program):
                 with self.assertRaises(RewritingException) as context:
                     funasp_models(program)
                 self.assertIn(expected, str(context.exception))
+
+    def test_interval(self):
+        """Intervals in names are rejected as in clingcon."""
+        with self.assertRaisesRegex(RuntimeError, "rewriting failed"):
+            funasp_models("&sum{x(1..2)}=1.")
 
     def test_app(self):
         """The application prints variables and passes options to clingcon."""

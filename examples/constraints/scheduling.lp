@@ -7,6 +7,7 @@ task(a;b;c;d).
 
 { machine(T) := 1..2 } = 1 :- task(T).
 
+&int { duration\1 }.
 duration(a) := 3.
 duration(b) := 2.
 duration(c) := 4.

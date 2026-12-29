@@ -60,6 +60,7 @@ class Control:
         self._rewritten_program: Optional[str] = None
         self._functions: set[SymbolSignature] = set()
         self._dependents: dict[SymbolSignature, set[Dependent]] = {}
+        self._integer_functions: set[SymbolSignature] = set()
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
         self._clingcon = clingcon
         self._theories: list[ast.statements.StatementTheory] = []
@@ -99,6 +100,7 @@ class Control:
             is_complete=self._is_complete,
             theories=self._theories,
             theory=self._theory,
+            integer_functions=self._integer_functions,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -111,6 +113,7 @@ class Control:
         )
         self._functions = rewrite_ctx.intensional_functions
         self._dependents = rewrite_ctx.dependents
+        self._integer_functions = rewrite_ctx.integer_functions
         self._theories.extend(definitions)
 
     def parse_files(self, files: Sequence[str]) -> None:
@@ -121,6 +124,7 @@ class Control:
 
         Intensional functions assigned in earlier calls are known in this one. A
         function has to be assigned before or in the call that uses it.
+        Likewise, ``&int`` has to declare it before or in the call that assigns it.
 
         Parameters
         ----------
@@ -137,6 +141,7 @@ class Control:
 
         Intensional functions assigned in earlier calls are known in this one. A
         function has to be assigned before or in the call that uses it.
+        Likewise, ``&int`` has to declare it before or in the call that assigns it.
 
         Parameters
         ----------

@@ -229,6 +229,29 @@ class RewritingException(Exception):
         super().__init__(f"Rewriting failed with {len(errors)} error(s):\n{messages}")
 
 
+# These operations are undefined for some numbers, as in ``1/0``.
+_PARTIAL_OPERATORS = (
+    ast.terms.BinaryOperator.Division,
+    ast.terms.BinaryOperator.Modulo,
+    ast.terms.BinaryOperator.Power,
+)
+
+
+def is_number(term: AST) -> bool:
+    """Return whether a term is a number or total arithmetic over numbers."""
+    if isinstance(term, ast.terms.TermSymbolic):
+        return term.symbol.type == SymbolType.Number
+    if isinstance(term, ast.terms.TermUnaryOperation):
+        return is_number(term.right)
+    if isinstance(term, ast.terms.TermBinaryOperation):
+        return (
+            term.operator_type not in _PARTIAL_OPERATORS
+            and is_number(term.left)
+            and is_number(term.right)
+        )
+    return False
+
+
 def has_several_values(node: AST) -> bool:
     """Return whether a term contains an interval or a pool."""
     found = (

@@ -32,7 +32,7 @@ Negated aggregates are lifted as well if a function or an arithmetic term that m
 be undefined occurs in their bounds: ``not #count{...} = f(X)`` becomes ``not AUXi(X)`` with the rule
 ``AUXi(X) :- #count{...} = f(X).`` Unnesting the bound in place would require
 ``f(X)`` to be defined, but the literal holds if it is not. The same applies to
-negated theory atoms like ``not &sum{x} <= f(X)``.
+negated theory atoms like ``not &sum{x} <= f(X)`` or ``not &sum{x(X+1)} <= 3``.
 
 An interval stands for several values, and as in clingo, ``not p(1..X)`` holds if
 one of them is not in ``p``. It also holds if there is no value, like other negated
@@ -71,7 +71,6 @@ from typing import Any, Iterable, Sequence, TypeIs
 
 from clingo_funasp import ast, symbol
 from clingo_funasp.core import Library
-from clingo_funasp.symbol import SymbolType
 
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
@@ -87,6 +86,7 @@ from funasp.util.ast import (
     FreshVariableGenerator,
     create_literal,
     has_several_values,
+    is_number,
     make_equation,
 )
 
@@ -99,29 +99,6 @@ _BodyAtom = _Aggregate | ast.body.BodyTheoryAtom
 def _variables(nodes: Iterable[AST]) -> set[str]:
     """Collect the names of the named variables in the given nodes."""
     return {name for node in nodes for name in collect_variables(node)} - {"_"}
-
-
-# These operations are undefined for some numbers, as in ``1/0``.
-_PARTIAL_OPERATORS = (
-    ast.terms.BinaryOperator.Division,
-    ast.terms.BinaryOperator.Modulo,
-    ast.terms.BinaryOperator.Power,
-)
-
-
-def _is_number(term: AST) -> bool:
-    """Return whether a term is a number or total arithmetic over numbers."""
-    if isinstance(term, ast.terms.TermSymbolic):
-        return term.symbol.type == SymbolType.Number
-    if isinstance(term, ast.terms.TermUnaryOperation):
-        return _is_number(term.right)
-    if isinstance(term, ast.terms.TermBinaryOperation):
-        return (
-            term.operator_type not in _PARTIAL_OPERATORS
-            and _is_number(term.left)
-            and _is_number(term.right)
-        )
-    return False
 
 
 def _has_partial_arithmetic(node: AST) -> bool:
@@ -137,7 +114,7 @@ def _has_partial_arithmetic(node: AST) -> bool:
             ast.terms.TermAbsolute
             | ast.terms.TermBinaryOperation
             | ast.terms.TermUnaryOperation,
-        ) and not _is_number(node):
+        ) and not is_number(node):
             found = True
             return
         node.visit(visit)
@@ -157,7 +134,7 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
     result: list[Any] = []
 
     def visit(node: Any, is_operand: bool) -> None:
-        if _is_number(node):
+        if is_number(node):
             return
         if isinstance(
             node,
@@ -386,8 +363,11 @@ class ConditionLifter:
         for literal in literals:
             if isinstance(literal, TheoryAtom):
                 if getattr(literal, "sign", None) in (None, ast.literals.Sign.NoSign):
+                    # Equations like ``NUM = X+1`` do not bind ``X``.
                     transformer.unnested_functions.extend(
-                        theory_unnester.body_equations(literal)
+                        equation
+                        for equation in theory_unnester.body_equations(literal)
+                        if not isinstance(equation.left, ast.terms.TermVariable)
                     )
             elif isinstance(literal, ast.statements.OptimizeTuple):
                 transformer.unnest(literal)
@@ -457,7 +437,8 @@ class ConditionLifter:
         Return whether a literal is a negated aggregate whose bounds require lifting.
 
         These are bounds with functions and, for a single negation, with arithmetic
-        that may be undefined, intervals or pools. This includes theory atoms with functions that are evaluated in the body.
+        that may be undefined, intervals or pools. This includes theory atoms with
+        functions or arithmetic that are evaluated in the body.
         """
         if (
             not isinstance(literal, _BodyAtom)

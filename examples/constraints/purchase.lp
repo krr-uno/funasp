@@ -8,6 +8,7 @@
 #const n = 70.
 
 machine(small;medium;large).
+&int { capacity\1, price\1 }.
 capacity(small)  := 10.    price(small)  := 2.
 capacity(medium) := 30.    price(medium) := 6.
 capacity(large)  := 50.    price(large)  := 11.

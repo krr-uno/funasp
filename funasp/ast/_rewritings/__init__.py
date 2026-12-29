@@ -8,12 +8,14 @@ ASP program, mirroring the old FASP-node pipeline:
 
 1. Per statement: expand pools, rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
-   signatures and the names of constants.
-2. Per statement: lift negated condition literals over intensional functions into
-   auxiliary rules, add rules deriving the function terms that may be assigned, unnest
-   intensional functions, rename parser prefixes to the configured prefix, rewrite
-   functional equalities into prefixed literals, let the theory solver rewrite its theory
-   atoms, and run clingo's statement rewriting. Constants and the parameters of the
+   signatures, the names of constants, and the declarations of integer functions.
+2. Per statement: check that constraints only have integer functions, ignore assignments
+   of other values to integer functions, lift negated condition literals over intensional
+   functions into auxiliary rules, add rules deriving the function terms that may be
+   assigned, unnest intensional functions, rename parser prefixes to the configured
+   prefix, rewrite functional equalities into prefixed literals, let the theory solver
+   rewrite its theory atoms, and run clingo's statement rewriting. Constants and the
+   parameters of the
    current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints to the program parts that assign the functions.
    Add constraints telling clasp which functions are surely defined where the program
@@ -34,6 +36,11 @@ from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
 from .constraints import ProgramParts
 from .context import RewriteContext
+from .integer_functions import (
+    check_constraints,
+    declare_integer_functions,
+    restrict_integer_functions,
+)
 from .negated_conditions import lift_negated_conditions
 from .negated_literals import rewrite_negated_body_literals
 from .pools import expand_pools
@@ -117,6 +124,8 @@ def rewrite_statements(
             context.constants.add(stmt.original.name)
         if isinstance(stmt.original, ast.statements.StatementTheory):
             context.add_theory(stmt.original)
+    for stmt in rewritable:
+        stmt.rewrite(partial(declare_integer_functions, context))
 
     def finish(stmt: Statement) -> None:
         """Apply the steps that turn functions into prefixed atoms."""
@@ -132,6 +141,8 @@ def rewrite_statements(
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
             parts.enter(stmt.original)
+        stmt.rewrite(partial(check_constraints, context))
+        stmt.rewrite(partial(restrict_integer_functions, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(derive_assigned_terms, context, parts))
     parts.select_guarantees()
