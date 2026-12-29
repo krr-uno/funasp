@@ -279,6 +279,18 @@ class TestRewriteStatements(unittest.TestCase):
             """,
         )
 
+    def test_some_assignment_with_partial_arguments(self):
+        """Test that the body of a #some assignment requires its arguments to be defined."""
+        self.assertTransformEqual(
+            "f(X+1) := #some{1;2} :- d(X).",
+            """
+            AUX1(1*X+1) :- d(X).
+            #count { 0,Ff(ARG,1): Ff(ARG,1); 0,Ff(ARG,2): Ff(ARG,2) } = 1 :- AUX1(ARG).
+            MDF_f(ARG) :- AUX1(ARG).
+            :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
+            """,
+        )
+
     def test_aggregate_assignment(self):
         """Test aggregate assignment."""
         self.assertTransformEqual(

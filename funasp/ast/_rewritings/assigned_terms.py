@@ -82,6 +82,7 @@ from funasp.util.ast import (
     create_body_literal,
     create_literal,
     has_several_values,
+    is_total,
     make_equation,
 )
 
@@ -354,19 +355,6 @@ def _requires_element(
     )
 
 
-def _is_total(node: AST) -> bool:
-    """Return whether a term is built without operations that may be undefined."""
-    if isinstance(node, ast.terms.TermVariable | ast.terms.TermSymbolic):
-        return True
-    if not isinstance(node, ast.terms.TermFunction | ast.terms.TermTuple):
-        return False
-    return len(node.pool) == 1 and (
-        _is_total(entry)
-        if not isinstance(entry := node.pool[0], ast.terms.ArgumentTuple)
-        else all(map(_is_total, entry.arguments))
-    )
-
-
 def _guarantee(
     context: RewriteContext, statement: ast.statements.StatementRule
 ) -> Guarantee | None:
@@ -377,7 +365,7 @@ def _guarantee(
     values: list[ast.terms.TermFunction] = []
     if isinstance(head, ast.head.HeadSimpleLiteral):
         values = _intensional_functions(context, value)
-        if len(assignments) != 1 or not _is_total(value):
+        if len(assignments) != 1 or not is_total(value):
             return None
     elif (
         not isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate)

@@ -62,7 +62,7 @@ funasp/
       types.py        # SymbolSignature
       prefixes.py     # --prefix-fun: rename parser's F/FS to the configured prefix
       collectors.py   # intensional-function signatures from prefixed heads + collect_variables
-      some_assignments.py  # FS aggregate → choice =1 + #count>=1 body
+      some_assignments.py  # FS aggregate → choice =1 + #count>=1 body; arguments like X+1 → ARG = X+1 in the body
       aggregates.py   # Ff(X) = #agg{…} head → Ff(X,W) head + body aggregate
       negated_literals.py  # not l → #false : l
       negated_conditions.py  # not p(f(X)) in conditions → not AUXi(X) + rule AUXi(X) :- p(f(X))

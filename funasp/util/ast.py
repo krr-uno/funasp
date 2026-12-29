@@ -592,6 +592,26 @@ def has_several_values(node: AST) -> bool:
     return found
 
 
+def is_total(node: AST) -> bool:
+    """
+    Return whether a term has exactly one value, whatever its variables stand for.
+
+    Arithmetic may be undefined and external functions may return any number of values.
+    Intensional functions are not detected.
+    """
+    if isinstance(node, ast.terms.TermVariable | ast.terms.TermSymbolic):
+        return True
+    if not isinstance(node, ast.terms.TermFunction | ast.terms.TermTuple):
+        return False
+    if isinstance(node, ast.terms.TermFunction) and node.external:
+        return False
+    return len(node.pool) == 1 and (
+        is_total(entry)
+        if not isinstance(entry := node.pool[0], ast.terms.ArgumentTuple)
+        else all(map(is_total, entry.arguments))
+    )
+
+
 def make_equation(
     library: Library,
     loc: Location,

@@ -9,7 +9,8 @@ ASP program, mirroring the old FASP-node pipeline:
 1. Per statement: rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
    signatures and the names of constants.
-2. Per statement: expand pools that contain intensional functions, lift negated condition literals over intensional functions into
+2. Per statement: move arguments of ``#some`` assignments that may be undefined to the
+   body, expand pools that contain intensional functions, lift negated condition literals over intensional functions into
    auxiliary rules, add rules deriving the function terms that may be assigned, unnest intensional functions, rename parser prefixes to the
    configured prefix, rewrite functional equalities into prefixed literals,
    let the theory solver rewrite its theory atoms,
@@ -40,7 +41,11 @@ from .pools import expand_pools
 from .prefixes import rename_prefixes
 from .restore import restore_non_intensional_functions
 from .show_assignments import select_shown_functions
-from .some_assignments import rewrite_some_assignments
+from .some_assignments import (
+    bind_some_arguments,
+    is_some_assignment,
+    rewrite_some_assignments,
+)
 from .theory_atoms import rewrite_theory_atoms
 from .unnesting import unnest_statement
 
@@ -105,6 +110,8 @@ def rewrite_statements(
         if isinstance(stmt.original, ast.statements.StatementProgram):
             context.set_program_parameters(stmt.original.arguments)
             parts.enter(stmt.original)
+        if is_some_assignment(stmt.original):
+            stmt.rewrite(partial(bind_some_arguments, context))
         stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(derive_assigned_terms, context, parts))

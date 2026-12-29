@@ -10,7 +10,11 @@ left guard.
 import unittest
 
 from funasp.ast import RewriteContext, parse_string
-from funasp.ast._rewritings.some_assignments import rewrite_some_assignments
+from funasp.ast._rewritings.some_assignments import (
+    bind_some_arguments,
+    rewrite_some_assignments,
+)
+from funasp.ast._rewritings.types import SymbolSignature
 from funasp.core import Library
 
 
@@ -47,24 +51,53 @@ class TestRewriteSomeAssignments(unittest.TestCase):
             ],
         )
 
-    def test_nested_pools_and_intervals(self):
-        """Arguments with several values are moved to the body."""
+    def bind(self, code: str, *functions: SymbolSignature) -> list[str]:
+        """Rewrite a program and bind the arguments of its assignments."""
+        context = RewriteContext(self.lib, "F")
+        context.intensional_functions |= {*functions}
+        return [
+            str(bound)
+            for statement in parse_string(self.lib, code)[1:]
+            for rewritten in rewrite_some_assignments(context, statement.original)
+            for bound in bind_some_arguments(context, rewritten)
+        ]
+
+    def test_bind_some_arguments(self):
+        """Arguments that may not have exactly one value are moved to the body."""
         cases = {
             "f((1;3)*2,X) := #some{a} :- p(X).": [
-                "{ Ff(ARG,X,a) } = 1 :- #count { a } >= 1; ARG=(1;3)*2; p(X)."
+                "{ Ff(ARG,X,a) } = 1 :- ARG=(1;3)*2; #count { a } >= 1; p(X)."
             ],
             "f(1..2,g((1;3));7) := #some{a}.": [
                 "{ Ff(ARG,ARG2,a) } = 1 :- "
-                "#count { a } >= 1; ARG=1..2; ARG2=g((1;3)).",
+                "ARG=1..2; ARG2=g((1;3)); #count { a } >= 1.",
                 "{ Ff(7,a) } = 1 :- #count { a } >= 1.",
             ],
             "f(1..ARG) := #some{a} :- p(ARG).": [
-                "{ Ff(ARG2,a) } = 1 :- #count { a } >= 1; ARG2=1..ARG; p(ARG)."
+                "{ Ff(ARG2,a) } = 1 :- ARG2=1..ARG; #count { a } >= 1; p(ARG)."
+            ],
+            "f(X+1,X) := #some{a;b} :- p(X).": [
+                "{ Ff(ARG,X,a); Ff(ARG,X,b) } = 1 :- "
+                "ARG=X+1; #count { a; b } >= 1; p(X)."
+            ],
+            "f(g(-X)) := #some{a} :- p(X).": [
+                "{ Ff(ARG,a) } = 1 :- ARG=g(-X); #count { a } >= 1; p(X)."
+            ],
+            "f(@g(X)) := #some{a} :- p(X).": [
+                "{ Ff(ARG,a) } = 1 :- ARG=@g(X); #count { a } >= 1; p(X)."
+            ],
+            "f(h(X),(c,d)) := #some{a} :- p(X).": [
+                "{ Ff(ARG,ARG2,a) } = 1 :- "
+                "ARG=h(X); ARG2=(c,d); #count { a } >= 1; p(X)."
+            ],
+            "f(g(X),(X,d),1) := #some{a} :- p(X).": [
+                "{ Ff(g(X),(X,d),1,a) } = 1 :- #count { a } >= 1; p(X)."
             ],
         }
+        functions = (SymbolSignature("h", 1), SymbolSignature("c", 0))
         for code, expected in cases.items():
             with self.subTest(code):
-                self.assertEqual(self.rewrite(code), expected)
+                self.assertEqual(self.bind(code, *functions), expected)
 
     def test_non_some_statement_passes_through(self):
         """A statement that is not a ``#some`` assignment is returned unchanged."""
