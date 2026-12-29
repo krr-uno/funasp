@@ -568,67 +568,97 @@ class ConditionLifter:
         body: _Body,
     ) -> list[ast.body.BodyLiteral]:
         """
-        Return the surrounding positive literals, which bind the literal's variables.
+        Return surrounding positive literals that bind the literal's variables.
 
-        Comparisons and aggregates over variables that remain unbound are left out.
-        These are variables assigned by the aggregate that the literal is in, as in
+        These are the atoms over the variables of the literal. If they do not bind
+        all of them, equations and aggregates are added that do, together with the
+        atoms over their variables. The other literals of the rule are not needed: the
+        auxiliary atom only matters if they hold. Comparisons restrict the auxiliary
+        rule further if the selected literals bind their variables.
+
+        Some variables may remain unbound. These are variables assigned by the
+        aggregate that the literal is in, as in
         ``X = #count{ Y : q(Y), not p(Y+1) }, X < 5``.
         """
-        local = [lit for lit in condition if lit.sign == ast.literals.Sign.NoSign]
-        result: list[ast.body.BodyLiteral] = [
-            ast.body.BodySimpleLiteral(self.library, lit) for lit in local
+        positive = [
+            lit
+            for lit in [
+                *condition,
+                *(lit.literal for lit in body if is_positive(lit)),
+            ]
+            if lit.sign == ast.literals.Sign.NoSign
         ]
-        positive = [lit for lit in body if is_positive(lit)]
-        used = _variables([literal, *local])
-        atoms = [*local, *(lit.literal for lit in positive)]
-        bound = self._closure(atoms, set[str]().union(*map(assigned_variables, body)))
+        comparisons = [
+            lit for lit in positive if isinstance(lit, ast.literals.LiteralComparison)
+        ]
+        atoms = [
+            lit
+            for lit in positive
+            if not isinstance(lit, ast.literals.LiteralComparison)
+        ]
+        candidates = [*comparisons, *self.equations]
         aggregates = [
             (lit, self._guard_variables(lit))
             for lit in body
             if isinstance(lit, _Aggregate) and id(lit) not in self.extracting
         ]
-        equations = list(self.equations)
-        relevant = used | _variables(positive)
-        candidates: list[tuple[_Aggregate, set[str]]] = []
+        needed = _variables([literal])
+        equations: list[ast.literals.Literal] = []
+        selected: list[tuple[_Aggregate, set[str]]] = []
         # Variables may be bound in several steps, as ``X`` in
         # ``Z = #count{ Y : q(Y) }, X = #sum{ Y : q(Y), Y < Z }``.
         while True:
+            relevant = [lit for lit in atoms if _variables([lit]) & needed]
+            bound = self._closure(
+                [*relevant, *equations],
+                set[str]().union(*(names for _, names in selected)),
+            )
+            missing = needed - bound
             new_equations = [
-                equation
-                for equation in equations
-                if _variables([equation]) & (relevant - bound)
+                lit
+                for lit in candidates
+                if lit not in equations and self._may_bind(lit, missing)
             ]
             new_aggregates = [
-                (lit, names) for lit, names in aggregates if names & relevant
+                entry
+                for entry in aggregates
+                if entry not in selected and entry[1] & missing
             ]
             if not new_equations and not new_aggregates:
                 break
-            for equation in new_equations:
-                equations.remove(equation)
-                positive.append(ast.body.BodySimpleLiteral(self.library, equation))
-                relevant |= _variables([equation])
-                atoms.append(equation)
-                bound = self._closure(atoms, bound)
-            for entry in new_aggregates:
-                aggregates.remove(entry)
-                candidates.append(entry)
-                relevant |= _variables([entry[0]]) & self.global_names
-        bound = self._closure(atoms, set())
+            equations.extend(new_equations)
+            selected.extend(new_aggregates)
+            needed |= _variables(new_equations)
+            needed |= _variables(lit for lit, _ in new_aggregates) & self.global_names
+        bound = self._closure([*relevant, *equations], set())
         assignments: list[_Aggregate] = []
-        for _ in range(len(candidates)):
-            for entry in candidates:
-                aggregate, names = entry
-                needed = _variables(aggregate.elements) & self.global_names
-                if aggregate not in assignments and needed <= bound:
+        for _ in range(len(selected)):
+            for aggregate, names in selected:
+                variables = _variables(aggregate.elements) & self.global_names
+                if aggregate not in assignments and variables <= bound:
                     assignments.append(aggregate)
-                    bound = self._closure(atoms, bound | names)
-        positive = [
-            lit
-            for lit in positive
-            if not isinstance(lit.literal, ast.literals.LiteralComparison)
-            or _variables([lit]) <= bound
+                    bound = self._closure([*relevant, *equations], bound | names)
+        chosen = [
+            *relevant,
+            *(lit for lit in comparisons if _variables([lit])),
+            *(lit for lit in self.equations if lit in equations),
         ]
-        return [*result, *positive, *map(self._extract, assignments)]
+        return [
+            *(
+                ast.body.BodySimpleLiteral(self.library, lit)
+                for lit in chosen
+                if _variables([lit]) <= bound
+            ),
+            *map(self._extract, assignments),
+        ]
+
+    def _may_bind(self, literal: ast.literals.Literal, variables: set[str]) -> bool:
+        """Return whether a comparison binds one of the variables, given its others."""
+        names = _variables([literal])
+        return any(
+            name in self._closure([literal], names - {name})
+            for name in names & variables
+        )
 
     def _extract(self, aggregate: _Aggregate) -> ast.body.BodySimpleLiteral:
         """
