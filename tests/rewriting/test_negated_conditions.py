@@ -444,6 +444,77 @@ class TestNegatedConditions(unittest.TestCase):
                 self.library = Library()  # Restart the numbering of AUX.
                 self.assertRewritten(program, rewritten)
 
+    def test_joined_literals(self):
+        """Literals that would be copied are joined once if this pays off."""
+        interval = "p(Y): Y={0}; __A_{2}={0}; __A_{1}=(1*__A_{2}+0,)."
+        renamed = interval.replace("Y", "Y2")
+        cases = {
+            "shared variable that is left out": (
+                "a(X,Z) :- e(X,Y), g(Y,Z), not p(X..Z), not p(Z..X).",
+                f"""
+                a(X,Z) :- AUX1(X,Z); not AUX2(X,Z); not AUX3(X,Z).
+                AUX1(X,Z) :- e(X,Y); g(Y,Z).
+                AUX2(X,Z) :- AUX1(X,Z); {interval.format("X..Z", 0, 1)}
+                AUX3(X,Z) :- AUX1(X,Z); {interval.format("Z..X", 2, 3)}
+                """,
+            ),
+            "two literals over needed variables": (
+                "a(X,Y,Z) :- e(X,Y), g(Y,Z), not p(X..Z).",
+                f"""
+                a(X,Y,Z) :- e(X,Y); g(Y,Z); not AUX1(X,Z).
+                AUX1(X,Z) :- e(X,Y); g(Y,Z); {renamed.format("X..Z", 0, 1)}
+                """,
+            ),
+            "three literals over needed variables": (
+                "a(X,Y,Z) :- e(X,Y), g(Y,Z), e(Z,X), not p(X..Z).",
+                f"""
+                a(X,Y,Z) :- AUX1(X,Y,Z); not AUX2(X,Z).
+                AUX1(X,Y,Z) :- e(X,Y); g(Y,Z); e(Z,X).
+                AUX2(X,Z) :- AUX1(X,*,Z); {renamed.format("X..Z", 0, 1)}
+                """,
+            ),
+            "fewer literals after more": (
+                "a(X,Z) :- e(X,Y), g(Y,Z), h(Z,V), not p(X..Z), not p(X..Y).",
+                f"""
+                a(X,Z) :- AUX1(X,Y,Z); not AUX2(X,Z); not AUX3(X,Y).
+                AUX1(X,Y,Z) :- e(X,Y); g(Y,Z); h(Z,*).
+                AUX2(X,Z) :- AUX1(X,*,Z); {renamed.format("X..Z", 0, 1)}
+                AUX3(X,Y) :- AUX1(X,Y,*); {renamed.format("X..Y", 2, 3)}
+                """,
+            ),
+            "more literals after fewer": (
+                "a(X) :- e(X,Y), g(X,Y), h(X,Z), c(Z), not p(X..1), not p(X..Z).",
+                f"""
+                a(X) :- AUX3(X,Z); not AUX2(X); not AUX4(X,Z).
+                AUX1(X,Z) :- e(X,Y); g(X,Y); h(X,Z).
+                AUX2(X) :- AUX1(X,*); p(Y): Y=X..1; __A_1=X..1; X<=1; __A_0=(1*__A_1+0,).
+                AUX3(X,Z) :- e(X,Y); g(X,Y); h(X,Z); c(Z).
+                AUX4(X,Z) :- AUX3(X,Z); {interval.format("X..Z", 2, 3)}
+                """,
+            ),
+            "partly the same literals": (
+                "a(X,Z) :- e(X,Y), g(Y,Z), h(Z,W), c(W), not p(X..Z), not p(Z..W).",
+                f"""
+                a(X,Z) :- AUX1(W,X,Z); c(W); not AUX2(X,Z); not AUX3(W,Z).
+                AUX1(W,X,Z) :- e(X,Y); g(Y,Z); h(Z,W).
+                AUX2(X,Z) :- AUX1(*,X,Z); {interval.format("X..Z", 0, 1)}
+                AUX3(W,Z) :- g(*,Z); h(Z,W); c(W); {renamed.format("Z..W", 2, 3)}
+                """,
+            ),
+            "aggregate and condition": (
+                "a :- e(X,Y), g(Y,Z), 1 = #count{ A : q(A,Z), not p(A..X+Z) }.",
+                f"""
+                a :- AUX1(X,Z); 1 = #count {{ A: q(A,Z), not AUX2(A,X,Z) }}.
+                AUX1(X,Z) :- e(X,Y); g(Y,Z).
+                AUX2(A,X,Z) :- q(A,Z); AUX1(X,Z); {interval.format("A..X+Z", 0, 1)}
+                """,
+            ),
+        }
+        for name, (program, rewritten) in cases.items():
+            with self.subTest(name):
+                self.library = Library()  # Restart the numbering of AUX.
+                self.assertRewritten(program, rewritten)
+
     def test_arithmetic_in_binding_literals(self):
         """Literals bind the variables of their arithmetic terms only as in clingo."""
         facts = "t(1..9). c(1..3). b(1..3). u(3,4). p(3). f(1) := 2. f(2) := 3. "
