@@ -591,6 +591,31 @@ class TestEndToEnd(unittest.TestCase):
                 )
                 self.assertCountEqual(models, ["", "a"])
 
+    def test_equations_with_anonymous_variables(self):
+        """An equation with an anonymous variable does not split the other variable."""
+        facts = "d(1..2). e(1,1). e(2,2). #show a/1. #show a/2. "
+        cases = {
+            "body": ("a(Y,Z) :- d(X), X = _, e(X,Y), e(X,Z).", "a(1,1) a(2,2)"),
+            "head": ("a(X,X) :- d(X), X = _.", "a(1,1) a(2,2)"),
+            "two equations": ("a(X) :- d(X), X = _, W = X, e(W,X).", "a(1) a(2)"),
+            "function": (
+                "f(X) := X :- d(X). a(f(X),f(X)) :- d(X), X = _.",
+                "a(1,1) a(2,2)",
+            ),
+            "aggregate": (
+                "a(N) :- N = #count{ X,Y : d(X), X = _, e(X,Y), e(X,X) }.",
+                "a(2)",
+            ),
+            "choice": ("{ a(X,X) : d(X), X = _ } = 2.", "a(1,1) a(2,2)"),
+            "separate variables": (
+                "a(X) :- e(X,_), e(_,X), d(_).",
+                "a(1) a(2)",
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.get_models(facts + program), [expected])
+
     def test_directives_with_functions(self):
         """Functions are evaluated in directives as in rules."""
         cases = {

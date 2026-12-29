@@ -32,6 +32,7 @@ from clingo_funasp.symbol import SymbolType
 from funasp.ast import Statement
 
 from .aggregates import rewrite_assignment_aggregates
+from .anonymous_variables import name_anonymous_variables
 from .assigned_terms import derive_assigned_terms
 from .collectors import collect_intensional_function_signatures
 from .comparisons import prefix_comparisons
@@ -64,7 +65,10 @@ def clingo_rewrite_wrapper(
     """
     try:
         context.lib.processing_statement(str(original))
-        return list(ast.rewrite_statement(context.ctx, statement))
+        return [
+            name_anonymous_variables(context.lib.library, new)
+            for new in ast.rewrite_statement(context.ctx, statement)
+        ]
     except RuntimeError as e:
         raise RuntimeError("rewriting failed", [(statement, e)])
     finally:
