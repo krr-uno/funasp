@@ -124,50 +124,6 @@ def _is_number(term: AST) -> bool:
     return False
 
 
-def _coefficients(term: AST) -> tuple[dict[str, int], int] | None:
-    """Return the coefficients and the constant of a linear term like ``2*X+1``."""
-    if isinstance(term, ast.terms.TermVariable):
-        return {term.name: 1}, 0
-    if isinstance(term, ast.terms.TermSymbolic):
-        if term.symbol.type != SymbolType.Number:
-            return None
-        return {}, term.symbol.number
-    if isinstance(term, ast.terms.TermUnaryOperation):
-        right = _coefficients(term.right)
-        if right is None or term.operator_type != ast.terms.UnaryOperator.Minus:
-            return None
-        return {name: -value for name, value in right[0].items()}, -right[1]
-    if not isinstance(term, ast.terms.TermBinaryOperation):
-        return None
-    left, right = _coefficients(term.left), _coefficients(term.right)
-    if left is None or right is None:
-        return None
-    operator = term.operator_type
-    if operator == ast.terms.BinaryOperator.Multiplication:
-        if left[0] and right[0]:
-            return None
-        names, factor = (left[0], right[1]) if left[0] else (right[0], left[1])
-        return {n: v * factor for n, v in names.items()}, left[1] * right[1]
-    if operator == ast.terms.BinaryOperator.Plus:
-        sign = 1
-    elif operator == ast.terms.BinaryOperator.Minus:
-        sign = -1
-    else:
-        return None
-    result = dict(left[0])
-    for name, value in right[0].items():
-        result[name] = result.get(name, 0) + sign * value
-    return result, left[1] + sign * right[1]
-
-
-def _linear_variables(term: AST) -> set[str]:
-    """Return the variable that the value of an arithmetic term like ``X+1`` binds."""
-    coefficients = _coefficients(term)
-    if coefficients is None or len(coefficients[0]) != 1:
-        return set()
-    return {name for name, value in coefficients[0].items() if value} - {"_"}
-
-
 def _has_partial_arithmetic(node: AST) -> bool:
     """Return whether a node contains an arithmetic term that may be undefined."""
     found = False
@@ -240,6 +196,50 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
 def _is_negated_with_several_values(literal: ast.literals.Literal) -> bool:
     """Return whether a literal is a negated one with an interval or a pool."""
     return literal.sign == ast.literals.Sign.Single and has_several_values(literal)
+
+
+def _coefficients(term: AST) -> tuple[dict[str, int], int] | None:
+    """Return the coefficients and the constant of a linear term like ``2*X+1``."""
+    if isinstance(term, ast.terms.TermVariable):
+        return {term.name: 1}, 0
+    if isinstance(term, ast.terms.TermSymbolic):
+        if term.symbol.type != symbol.SymbolType.Number:
+            return None
+        return {}, term.symbol.number
+    if isinstance(term, ast.terms.TermUnaryOperation):
+        right = _coefficients(term.right)
+        if right is None or term.operator_type != ast.terms.UnaryOperator.Minus:
+            return None
+        return {name: -value for name, value in right[0].items()}, -right[1]
+    if not isinstance(term, ast.terms.TermBinaryOperation):
+        return None
+    left, right = _coefficients(term.left), _coefficients(term.right)
+    if left is None or right is None:
+        return None
+    operator = term.operator_type
+    if operator == ast.terms.BinaryOperator.Multiplication:
+        if left[0] and right[0]:
+            return None
+        names, factor = (left[0], right[1]) if left[0] else (right[0], left[1])
+        return {n: v * factor for n, v in names.items()}, left[1] * right[1]
+    if operator == ast.terms.BinaryOperator.Plus:
+        sign = 1
+    elif operator == ast.terms.BinaryOperator.Minus:
+        sign = -1
+    else:
+        return None
+    result = dict(left[0])
+    for name, value in right[0].items():
+        result[name] = result.get(name, 0) + sign * value
+    return result, left[1] + sign * right[1]
+
+
+def _linear_variables(term: AST) -> set[str]:
+    """Return the variable that the value of an arithmetic term like ``X+1`` binds."""
+    coefficients = _coefficients(term)
+    if coefficients is None or len(coefficients[0]) != 1:
+        return set()
+    return {name for name, value in coefficients[0].items() if value} - {"_"}
 
 
 def is_positive(
