@@ -399,6 +399,37 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
 
+    def test_undefined_bounds_of_negated_aggregates(self):
+        """A negated aggregate holds if one of its bounds is undefined."""
+        facts = "q(0..2). f(1) := 3. f(2) := b. #show a/1. d(1). d(2). d(b). "
+        aggregate = "#count{ Y : q(Y) }"
+        cases = {
+            "right": (f"a(X) :- d(X), not {aggregate} = X+1.", ["a(1) a(b)"]),
+            "left": (f"a(X) :- d(X), not X+1 = {aggregate}.", ["a(1) a(b)"]),
+            "both": (f"a(X) :- d(X), not 1/(X-1) < {aggregate} < X+9.", ["a(1) a(b)"]),
+            "set aggregate": ("a(X) :- d(X), not { q(Y) } = X+1.", ["a(1) a(b)"]),
+            "double negation": (f"a(X) :- d(X), not not {aggregate} = X+1.", ["a(2)"]),
+            "no negation": (f"a(X) :- d(X), {aggregate} = X+1.", ["a(2)"]),
+            "function": (f"a(X) :- d(X), not {aggregate} = f(X)+0.", ["a(2) a(b)"]),
+            "interval": (f"a(X) :- d(X), not {aggregate} = 3..X+2.", ["a(2) a(b)"]),
+            "interval in a function": (
+                f"a(X) :- d(X), not {aggregate} = f(1..X).",
+                ["a(2) a(b)"],
+            ),
+            "empty interval": (f"a(X) :- d(X), not {aggregate} = 3..X.", ["a(1) a(2) a(b)"]),
+            "pool with an interval": (
+                f"a(X) :- d(X), not {aggregate} = (3;3..X+2).",
+                ["a(2) a(b)"],
+            ),
+            "local variable": (
+                "a(X) :- d(X), not #sum{ Y : q(Y), Y < 3 } = 3..X+2.",
+                ["a(2) a(b)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
     def test_negated_literals_do_not_copy_rules(self):
         """The number of rules is linear in the number of negated intervals and pools."""
         for literal in (

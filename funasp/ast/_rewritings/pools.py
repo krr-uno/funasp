@@ -23,7 +23,6 @@ from clingo_funasp import ast
 from clingo_funasp.core import Library
 
 from funasp.ast._rewritings.context import RewriteContext
-from funasp.util.ast import has_several_values
 
 _Pooled = ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.TermAbsolute
 
@@ -149,15 +148,9 @@ class PoolExpander:
             return self.expand_disjunction(node)
         assert isinstance(node, _Aggregate)
         node = self.expand_elements(node)
-        copies = self.expand_guards(node)
-        if getattr(node, "sign", None) == ast.literals.Sign.Single and not any(
-            has_several_values(guard)
-            for copy in copies
-            for guard in (copy.left, copy.right)
-            if guard is not None
-        ):
+        if getattr(node, "sign", None) == ast.literals.Sign.Single:
             return [node]
-        return copies
+        return self.expand_guards(node)
 
 
 def expand_pools(
