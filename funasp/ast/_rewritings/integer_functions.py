@@ -7,7 +7,8 @@ in arguments, like ``g`` in ``f(g(X))``, and in conditions. Other terms, like
 ``y`` if no rule assigns it, are integer variables of clingcon. They must not be declared.
 
 A declared function is an intensional function even if no rule assigns it. It is undefined
-then.
+then. For complete programs, a warning says so, since declaring a variable of clingcon
+by mistake would silently disable the constraints over it.
 
 The values of a declared function are integers. An assignment of another value has no
 effect, like one of an undefined term. To achieve this, zero is added to the assigned
@@ -25,6 +26,7 @@ The declaration itself is removed. It is an ordinary theory atom if the program 
 from typing import Any
 
 from clingo_funasp import ast, symbol
+from clingo_funasp.core import MessageCode
 
 from funasp.ast import PARSER_PREFIX
 from funasp.ast._rewritings.context import RewriteContext
@@ -65,6 +67,28 @@ def _declared_function(term: Any) -> SymbolSignature | None:
     return SymbolSignature(name.symbol.name, arity.symbol.number)
 
 
+def _warn_if_unassigned(
+    context: RewriteContext, function: SymbolSignature, term: Any
+) -> None:
+    """
+    Report a declared function that no rule assigns.
+
+    If the program is not complete, a rule may still be added later. A function that is
+    declared several times is reported once.
+    """
+    if (
+        context.is_complete
+        and function not in context.intensional_functions
+        and function not in context.integer_functions
+    ):
+        context.lib.clingo_logger.log(
+            MessageCode.Warn,
+            f"no rule assigns the integer function {function.name}\\{function.arity}, "
+            "so it is undefined",
+            term.location,
+        )
+
+
 def declare_integer_functions(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> list[ast.statements.Statement]:
@@ -96,6 +120,7 @@ def declare_integer_functions(
             if function is None:
                 message = f"expected a function like 'f\\1' in '&int' but got '{term}'"
                 raise RewritingException([SemanticError(term.location, message)])
+            _warn_if_unassigned(context, function, term)
             context.integer_functions.add(function)
             context.intensional_functions.add(function)
     return []

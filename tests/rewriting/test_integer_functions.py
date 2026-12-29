@@ -86,6 +86,30 @@ class TestIntegerFunctions(unittest.TestCase):
             with self.subTest(program):
                 self.assertEqual(models(program), expected)
 
+    def test_warning(self):
+        """Declared functions without a rule are reported if the program is complete."""
+        program = r"&int{f\0, g\1}. &int{f\0, h\0}. {h := 1}. a :- f = 1."
+        for is_complete, expected in (
+            (
+                True,
+                [
+                    "<string>:1:6-9: warning: no rule assigns the integer function f\\0, "
+                    "so it is undefined",
+                    "<string>:1:11-14: warning: no rule assigns the integer function g\\1, "
+                    "so it is undefined",
+                ],
+            ),
+            (False, []),
+        ):
+            with self.subTest(is_complete=is_complete):
+                messages: list[str] = []
+                library = Library(logger=lambda _, text: messages.append(text))
+                rewrite_statements(
+                    RewriteContext(library, is_complete=is_complete),
+                    parse_string(library, program),
+                )
+                self.assertEqual(messages, expected)
+
     def test_later_assignment(self):
         """A declared function can be assigned in a later call."""
         control = Control(Library(), ["0"])

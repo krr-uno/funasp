@@ -171,8 +171,10 @@ Functions must be declared as integer functions to be used in a constraint, with
 statement like `&int { f\1, g\2 }.`:
 
 - Only functions that rules assign need a declaration, and only if they do not just occur
-  in arguments, like `g` in `f(g(X))`, or in conditions. Do not declare variables of
-  clingcon: a declared function that no rule assigns is undefined.
+  in arguments, like `g` in `f(g(X))`, or in conditions.
+- Do not declare variables of clingcon: a declared function gets its value only from
+  rules. Without a rule it is undefined, and clingcon no longer chooses its value.
+  `funasp` prints a warning for such functions.
 - The declaration holds for the whole program. Assigning another value to an integer
   function has no effect: `f(X) := Y :- p(X,Y).` ignores each `Y` that is not an integer.
 
