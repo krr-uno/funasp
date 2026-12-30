@@ -64,7 +64,7 @@ There are four limits:
 - Literals with `not not` and negated aggregates bind no variables. For instance,
   `s(X) :- not not f(X) != 5.` and `r(X) :- not #count{ Y : q(Y) } = f(X).` are unsafe.
 - Negated comparisons bind no variables either: `s(X) :- not X != 1.` is unsafe, while clingo
-  reads it as `X = 1`.
+  reads it as `X = 1`. This stays so for now, but may be revisited.
 
 This is also why the rewriting turns `not p(X)` into `#false : p(X)`. It only goes back to
 `not p(X)` where the rest of the body binds `X` and no term can be undefined.
