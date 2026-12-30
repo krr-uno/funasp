@@ -74,6 +74,9 @@ class RewriteContext:
         self.tested_functions: set[SymbolSignature] = set()
         #: Functions for which clasp benefits from sharing one atom for these tests.
         self.projected_functions: set[SymbolSignature] = set()
+        #: Whether a head has a conditional literal, whose condition must not depend
+        #: positively on the head.
+        self.has_conditional_heads = False
         self.constants: set[str] = set(constants)
         self.program_parameters: tuple[str, ...] = ()
         self.theory = theory

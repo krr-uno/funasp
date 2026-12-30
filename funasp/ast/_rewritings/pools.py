@@ -14,6 +14,11 @@ Negated literals are an exception. In clingo, ``q :- not p(1;2).`` stands for
 number of such literals. Here, their pools are kept in bodies and conditions, and
 :mod:`~funasp.ast._rewritings.negated_conditions` replaces each literal by one auxiliary
 atom. The same holds for pools in the bounds of negated aggregates.
+
+Set aggregates and choices are another exception. Clingo counts a comparison like
+``X != (3;4) : q(X)`` only once for each ``X``, but it would count several elements
+separately. Hence, the pools in such elements are kept as well, and
+:mod:`~funasp.ast._rewritings.negated_conditions` calls :meth:`PoolExpander.alternatives`.
 """
 
 from itertools import chain, product
@@ -47,6 +52,19 @@ _DIRECTIVES: dict[Any, tuple[str, ...]] = {
 }
 
 _Simple = ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral
+
+
+def is_counted_by_variables(
+    element: Any,
+) -> bool:
+    """
+    Return whether clingo counts an element by the variables of its main literal.
+
+    These are the comparisons and Boolean constants in set aggregates and choices.
+    """
+    return isinstance(element, ast.aggregates.SetAggregateElement) and not isinstance(
+        element.literal, ast.literals.LiteralSymbolic
+    )
 
 
 class PoolExpander:
@@ -104,6 +122,12 @@ class PoolExpander:
         return [node.update(self.library, name=name) for name in self.expand(node.name)]
 
     def expand_element(self, element: Any) -> list[Any]:
+        """Expand an element or conditional literal unless its copies would be counted."""
+        if is_counted_by_variables(element):
+            return [element]
+        return self.alternatives(element)
+
+    def alternatives(self, element: Any) -> list[Any]:
         """Expand an element or conditional literal, except for negated conditions."""
         conditions = [
             (

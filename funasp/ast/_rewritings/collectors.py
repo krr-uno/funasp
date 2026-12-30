@@ -88,3 +88,15 @@ def collect_intensional_function_signatures(
         for element in head.elements:
             signatures |= _signatures_from_literal(prefix, element.literal)
     return signatures
+
+
+def has_conditional_head(statement: ast.statements.Statement) -> bool:
+    """Return whether the head of a statement has a conditional literal."""
+    return (
+        isinstance(statement, ast.statements.StatementRule)
+        and isinstance(statement.head, ast.head.HeadDisjunction)
+        and any(
+            isinstance(element, ast.head.HeadConditionalLiteral)
+            for element in statement.head.elements
+        )
+    )

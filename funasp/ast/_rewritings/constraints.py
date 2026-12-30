@@ -345,13 +345,23 @@ class ProgramParts:
         for part in self._parts.values():
             guaranteed: set[SymbolSignature] = set()
             useful: set[SymbolSignature] = set()
-            for _ in part.guarantees:
-                for guarantee in part.guarantees:
-                    values = set(map(term_signature, guarantee.values))
+            # Large instances have many assignments, but only a few different ones here.
+            different = {
+                (
+                    guarantee.function,
+                    frozenset(map(term_signature, guarantee.values)),
+                    guarantee.is_choice,
+                )
+                for guarantee in part.guarantees
+            }
+            size = -1
+            while size < len(guaranteed) + len(useful):
+                size = len(guaranteed) + len(useful)
+                for function, values, is_choice in different:
                     if values <= guaranteed:
-                        guaranteed.add(guarantee.function)
-                        if guarantee.is_choice or values & useful:
-                            useful.add(guarantee.function)
+                        guaranteed.add(function)
+                        if is_choice or values & useful:
+                            useful.add(function)
             part.guarantees = [
                 guarantee
                 for guarantee in part.guarantees
@@ -404,7 +414,9 @@ class ProgramParts:
             self._select_projected(part)
             constrained = part.guaranteed & tested
             needed = set(constrained)
-            for _ in part.guarantees:
+            size = 0
+            while size < len(needed):
+                size = len(needed)
                 for guarantee in part.guarantees:
                     if guarantee.function in needed:
                         needed.update(map(term_signature, guarantee.values))

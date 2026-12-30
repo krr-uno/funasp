@@ -35,7 +35,10 @@ from funasp.ast import Statement
 from .aggregates import rewrite_assignment_aggregates
 from .anonymous_variables import name_anonymous_variables
 from .assigned_terms import derive_assigned_terms
-from .collectors import collect_intensional_function_signatures
+from .collectors import (
+    collect_intensional_function_signatures,
+    has_conditional_head,
+)
 from .comparisons import prefix_comparisons
 from .constraints import ProgramParts
 from .context import RewriteContext
@@ -132,6 +135,7 @@ def rewrite_statements(
             context.intensional_functions |= functions
             parts.assign(functions)
             context.constrained_functions |= functions
+            context.has_conditional_heads |= has_conditional_head(clingo_stmt)
         if isinstance(stmt.original, ast.statements.StatementConst):
             context.constants.add(stmt.original.name)
         if isinstance(stmt.original, ast.statements.StatementTheory):
