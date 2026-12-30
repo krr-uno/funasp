@@ -7,14 +7,14 @@ translation in the paper (make the program plain, then flatten it) without using
 code of funasp. It is deliberately simple:
 
 - every occurrence of a function ``f(t)`` becomes a variable ``V`` with ``value_f(t,V)``,
-- every negated literal, every main literal of a conditional literal and every
-  comparison in a set aggregate that contains a function gets an auxiliary rule,
+- every negated literal and every comparison in a set aggregate that contains a function
+  gets an auxiliary rule,
 - every pool is expanded into copies of the statement, element or literal,
 - a negated literal or aggregate also holds if it has undefined arithmetic,
 - a negated literal or aggregate with intervals holds unless they have values and the
   literal without its negation holds for all of them,
-- another main literal of a conditional literal only holds if its intervals have values
-  and it holds for all of them, and
+- the functions and intervals in another main literal of a conditional literal become
+  variables, whose values are given in the condition, and
 - functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
 
 Variables range over the predicate ``d`` or are bound by an aggregate, so that all
@@ -466,6 +466,7 @@ class Translator:
         for rule in rules:
             for head, *body in product(expand(rule.head), *map(expand, rule.body)):
                 self.rule(rule.variables, head, body)
+        self.rules.append("aux_f(X) :- value_f(X,V).")
         for name, arity in FUNCTIONS.items():
             arguments = "".join(f"X{i}," for i in range(arity))
             self.rules.append(
@@ -509,25 +510,25 @@ class Translator:
         split = split_intervals(literal, intervals)
         if intervals and literal.sign == "not ":
             return self.negated(variables, intervals, self.positive(split))
-        if intervals:
-            atom = self.for_all(variables, intervals, self.positive(split))
-            return f"{literal.sign}{atom}"
         return f"{literal.sign}{self.auxiliary(variables, self.positive(literal))}"
 
-    def for_all(
-        self,
-        variables: Iterable[str],
-        intervals: Sequence[tuple[str, Term]],
-        body: Iterable[str],
-    ) -> str:
-        """Translate a body that has to hold for all values of some intervals."""
-        values: list[str] = []
+    def conditional(self, literal: Literal, condition: Literal) -> str:
+        """Translate a conditional literal without pools."""
+        conditions = ["d(Z)", *self.literals(condition)]
+        if literal.sign == "not ":
+            return f"{self.lifted(literal)} : {', '.join(conditions)}"
+        intervals: list[tuple[str, Term]] = []
+        split = split_intervals(literal, intervals)
         for name, interval in intervals:
-            values.append(f"{name} = {self.flat(interval, values)}")
-        names = [*sorted(variables), *(name for name, _ in intervals)]
-        atom = self.auxiliary(names, body)
-        nonempty = self.auxiliary(variables, values)
-        return self.auxiliary(variables, [nonempty, f"{atom} : {', '.join(values)}"])
+            conditions.append(f"{name} = {self.flat(interval, conditions)}")
+        if split.right is not None and split.right.name == "_":
+            # The test whether a function is defined, but not the ones in its arguments.
+            arguments = [self.flat(arg, conditions) for arg in split.left.pool[0]]
+            main = f"aux_{split.left.name}({','.join(arguments)})"
+        else:
+            *atoms, main = self.positive(split)
+            conditions.extend(atoms)
+        return f"{literal.sign}{main} : {', '.join(conditions)}"
 
     def negated(
         self,
@@ -577,8 +578,7 @@ class Translator:
             return self.literals(node)
         if isinstance(node, Conditional):
             return [
-                f"{self.lifted(literal)} : "
-                f"{', '.join(['d(Z)', *self.literals(condition)])}"
+                self.conditional(literal, condition)
                 for literal in expand(node.literal)
                 for condition in expand(node.condition)
             ]
