@@ -176,8 +176,10 @@ def _intensional_functions(
             if ground:
                 visit_symbol(node.symbol, node.location)
             return
-        if isinstance(node, ast.terms.TermFunction) and (
-            term_signature(node) in context.intensional_functions
+        if (
+            isinstance(node, ast.terms.TermFunction)
+            and not node.external
+            and term_signature(node) in context.intensional_functions
         ):
             result.append(node)
             return

@@ -403,7 +403,7 @@ class ConditionLifter:
             elif not isinstance(
                 node,
                 ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.ArgumentTuple,
-            ):
+            ) or (isinstance(node, ast.terms.TermFunction) and node.external):
                 if binding and linear:
                     bound.update(_linear_variables(node))
                 binding = False

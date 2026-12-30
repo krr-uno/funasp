@@ -4,7 +4,7 @@ from typing import (
     NamedTuple,
     Optional,
     Sequence,
-    TypeIs,
+    TypeGuard,
 )
 
 from clingo_funasp import ast
@@ -117,9 +117,11 @@ def create_body_literal(
     return ast.body.BodySimpleLiteral(library, create_literal(library, atom, sign))
 
 
-def is_function(node: AST) -> TypeIs[ast.terms.TermFunction | ast.terms.TermSymbolic]:
-    """Return whether the given AST node represents a function term."""
-    return isinstance(node, ast.terms.TermFunction) or (
+def is_function(
+    node: AST,
+) -> TypeGuard[ast.terms.TermFunction | ast.terms.TermSymbolic]:
+    """Return whether the given AST node represents a function term that is not external."""
+    return (isinstance(node, ast.terms.TermFunction) and not node.external) or (
         isinstance(node, ast.terms.TermSymbolic)
         and node.symbol.type == SymbolType.Function
     )

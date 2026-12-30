@@ -116,7 +116,8 @@ class UnnestFunctionsInLiteralsTransformer:
     def _is_intensional_term(self, term: ast.terms.TermOrProjection | Symbol) -> bool:
         """Return whether the given term is an intensional function term."""
         if isinstance(term, ast.terms.TermFunction):
-            return any(
+            # An external function like ``@f(X)`` is computed by a script.
+            return not term.external and any(
                 self._is_intensional(term.name, len(p.arguments)) for p in term.pool
             )
         if isinstance(term, ast.terms.TermSymbolic):

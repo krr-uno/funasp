@@ -64,6 +64,17 @@ class TestIntegerFunctions(unittest.TestCase):
             r"&int{f\0}. {f := (1;a)} = 1.": ["f=1"],
             r"&int{f\0}. #count{X : f := X : X=(1;a)} = 1.": ["f=1"],
             r"&int{f\0}. f := #some{1;2;a}.": ["f=1", "f=2"],
+            r"&int{f\0}. f := #some{a}.": [""],
+            r"&int{f\0}. f := #some{1,2}.": [""],
+            r"&int{f\0}. f := #some{}.": [""],
+            r"&int{f\0}. p(a). f := #some{X : p(X)}.": ["p(a)"],
+            r"&int{f\1}. p(a). q(1). f(X+1) := #some{Y : p(Y)} :- q(X), #count{Z : q(Z)} > 0.": [
+                "p(a) q(1)"
+            ],
+            r"&int{f\0}. f := -a.": [""],
+            r"&int{f\0, g\0}. g := 3. f := -g.": ["f=-3 g=3"],
+            r"&int{f\1}. p(3). p(a). f(X) := -X :- p(X).": ["p(3) p(a) f(3)=-3"],
+            r"&int{f\0}. f := ~3.": ["f=-4"],
             r"&int{f\0}. f := #max{1;a}.": [""],
             r"&int{f\0}. g := a. f := g. b :- not f = _.": ["b g=a"],
             r"&int{f\0, g\0}. g := 2. f := g.": ["f=2 g=2"],
