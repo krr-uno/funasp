@@ -113,7 +113,7 @@ Rewritten function predicates carry a prefix (default **`F`**, set via `--prefix
 
 ### Comparisons in rule heads
 
-Jorge decided that `f = 1.` as a whole head is only a constraint if `f` is defined, i.e., it is satisfied if `f` is undefined, and so are `f != 1.`, `f < 1.` and `not not f = 1.` (see the README). This is not a bug. It differs from `:- not f = 1.` and `not not f = _.`, which require `f` to be defined. In choices and head aggregates, comparisons are tests, too, but they are false if `f` is undefined.
+Jorge decided that `f = 1.` as a whole head is only a constraint if `f` is defined, i.e., it is satisfied if `f` is undefined, and so are `f != 1.`, `f < 1.` and `not not f = 1.` (see the README). This is not a bug. It differs from `:- not f = 1.` and `f = _.` (treated like `not not f = _.`), which require `f` to be defined. In choices and head aggregates, comparisons are tests, too, but they are false if `f` is undefined.
 
 ### Conditional literals
 

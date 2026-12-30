@@ -372,7 +372,7 @@ class ConditionLifter:
             and (_has_partial_arithmetic(literal) or has_several_values(literal))
         )
 
-    def _is_definedness_test(self, literal: ast.literals.Literal) -> bool:
+    def is_definedness_test(self, literal: ast.literals.Literal) -> bool:
         """
         Return whether a literal is a test like ``f(X) = _``, possibly negated.
 
@@ -1161,7 +1161,7 @@ class ConditionLifter:
         """Lift the main literal of a head-aggregate element or a rule head."""
         if self._needs_lifting(literal) or (
             literal.sign != ast.literals.Sign.NoSign
-            and self._is_definedness_test(literal)
+            and self.is_definedness_test(literal)
         ):
             return self._lift(literal, condition, body)
         return None
@@ -1441,6 +1441,30 @@ class ConditionLifter:
         return statement.update(self.library, **update) if update else statement
 
 
+def _require_definedness(
+    lifter: ConditionLifter, statement: ast.statements.Statement
+) -> ast.statements.Statement:
+    """
+    Turn a head like ``f(X) = _`` into ``not not f(X) = _``.
+
+    Both require ``f(X)`` to be defined, but the equation for ``f(X)`` must not be added to the
+    body, where it would only impose the head if ``f(X)`` is defined.
+    """
+    if (
+        not isinstance(statement, ast.statements.StatementRule)
+        or not isinstance(statement.head, ast.head.HeadSimpleLiteral)
+        or statement.head.literal.sign != ast.literals.Sign.NoSign
+        or not is_test_for_value(statement.head.literal)
+        or not lifter.is_definedness_test(statement.head.literal)
+    ):
+        return statement
+    literal = statement.head.literal.update(
+        lifter.library, sign=ast.literals.Sign.Double
+    )
+    head = ast.head.HeadSimpleLiteral(lifter.library, literal)
+    return statement.update(lifter.library, head=head)
+
+
 def lift_negated_conditions(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> list[ast.statements.Statement]:
@@ -1450,5 +1474,6 @@ def lift_negated_conditions(
     Returns the rewritten statement followed by the auxiliary rules.
     """
     lifter = ConditionLifter(context)
+    statement = _require_definedness(lifter, statement)
     rewritten = lifter.rewrite_statement(statement)
     return [rewritten, *lifter.auxiliary]

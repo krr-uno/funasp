@@ -135,11 +135,12 @@ ok :- rich(father(X)) : person(X);                      % ... and
 
 A comparison like `f(t) = 1` in a head is a test and never assigns a value, unlike
 `f(t) := 1`. As the whole head, it is a constraint that is only imposed if its functions
-are defined. This also holds for other relations, with or without `not` or `not not`:
+are defined. This also holds for other relations, with or without `not` or `not not`.
+The test `f(t) = _` is an exception, since it requires `f(t)` to be defined:
 
 ```prolog
 color(a) = red.                                         % color(a) is red or undefined
-not not color(a) = _.                                   % color(a) must be defined
+color(a) = _.                                           % color(a) must be defined
 ```
 
 To require that `color(a)` is defined and `red`, write `:- not color(a) = red.`

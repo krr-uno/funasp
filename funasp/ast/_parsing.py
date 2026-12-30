@@ -1,12 +1,21 @@
 from typing import Sequence
 
 from clingo_funasp import ast
-from clingo_funasp.core import Library, Location, Message, Position
+from clingo_funasp.core import Library, Location, Message, MessageCode, Position
 
 from funasp import core
 from funasp.util.ast import ParsingException, SyntacticError
 
 from ._core import Statement
+
+
+def _syntactic_errors(library: core.Library) -> list[SyntacticError]:
+    """Return the errors that the parser reported, without other messages."""
+    return [
+        _process_error(library.library, message)
+        for message in library.error_messages
+        if message.code == MessageCode.Error
+    ]
 
 
 def _process_error(library: Library, message: Message) -> SyntacticError:
@@ -49,9 +58,7 @@ def parse_string(library: core.Library, code: str) -> list[Statement]:
     except RuntimeError as e:
         if str(e) != "parsing failed":  # pragma: no cover
             raise e
-        raise ParsingException(
-            [_process_error(library.library, error) for error in library.error_messages]
-        )
+        raise ParsingException(_syntactic_errors(library))
     finally:
         library.error_messages = saved_errors
     return parsed
@@ -88,9 +95,7 @@ def parse_files(library: core.Library, files: Sequence[str]) -> list[Statement]:
     except RuntimeError as e:
         if str(e) != "parsing failed":  # pragma: no cover
             raise e
-        raise ParsingException(
-            [_process_error(library.library, error) for error in library.error_messages]
-        )
+        raise ParsingException(_syntactic_errors(library))
     finally:
         library.error_messages = saved_errors
     return parsed
