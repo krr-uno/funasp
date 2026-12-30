@@ -9,6 +9,7 @@ ASP program, mirroring the old FASP-node pipeline:
 1. Per statement: expand pools, rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
    signatures, the names of constants, and the declarations of integer functions.
+   Then rename program parameters that have the name of a function.
 2. Per statement: move arguments of ``#some`` assignments that may be undefined to the
    body, check that constraints only have integer functions, ignore assignments
    of other values to integer functions, lift negated condition literals over intensional
@@ -47,6 +48,7 @@ from .negated_conditions import lift_negated_conditions
 from .negated_literals import rewrite_negated_body_literals
 from .pools import expand_pools
 from .prefixes import rename_prefixes
+from .program_parameters import rename_program_parameters
 from .show_assignments import select_shown_functions
 from .some_assignments import (
     bind_some_arguments,
@@ -135,6 +137,8 @@ def rewrite_statements(
             context.add_theory(stmt.original)
     for stmt in rewritable:
         stmt.rewrite(partial(declare_integer_functions, context))
+    rename_program_parameters(context, rewritable)
+    parts.forget_parameters()
 
     def finish(stmt: Statement) -> None:
         """Apply the steps that turn functions into prefixed atoms."""
@@ -147,9 +151,10 @@ def rewrite_statements(
     context.set_program_parameters(())
     parts.restart()
     for stmt in rewritable:
-        if isinstance(stmt.original, ast.statements.StatementProgram):
-            context.set_program_parameters(stmt.original.arguments)
-            parts.enter(stmt.original)
+        for directive in stmt.rewritten:
+            if isinstance(directive, ast.statements.StatementProgram):
+                context.set_program_parameters(directive.arguments)
+                parts.enter(directive)
         if is_some_assignment(stmt.original):
             stmt.rewrite(partial(bind_some_arguments, context))
         stmt.rewrite(partial(check_constraints, context))
@@ -161,10 +166,11 @@ def rewrite_statements(
     parts.restart()
     parts.enter_final()
     for stmt in rewritable:
-        if isinstance(stmt.original, ast.statements.StatementProgram):
-            context.set_program_parameters(stmt.original.arguments)
-            parts.enter(stmt.original)
-            parts.enter_final()
+        for directive in stmt.rewritten:
+            if isinstance(directive, ast.statements.StatementProgram):
+                context.set_program_parameters(directive.arguments)
+                parts.enter(directive)
+                parts.enter_final()
         finish(stmt)
     parts.add_guarantees(finish)
 
