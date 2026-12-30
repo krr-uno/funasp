@@ -1,6 +1,6 @@
 # Funasp = Clingo + intensional functions
 
-System `funasp` extends [clingo 6](https://github.com/potassco/clingo/tree/wip-20) with intensional functions that can be defined by the user. The major new syntax expression of `funasp` are assignment rules.
+System `funasp` extends [clingo 6](https://github.com/potassco/clingo/tree/wip-20) with intensional functions that can be defined by the user. The main addition to the syntax are assignment rules.
 The following is an example of an encoding of the graph coloring problem in `funasp`:
 ```prolog
 color(X) := #some{r;g;b} :- country(X).
@@ -19,10 +19,15 @@ funasp examples/family.lp
 
 ## Language
 
-`funasp` is a strict superset of the clingo language: every clingo program is a
-valid `funasp` program. On top of it, `funasp` adds *intensional functions* —
+`funasp` extends the language of clingo with *intensional functions* —
 functions whose values are defined by the rules of the program. Function names
-must start with a lowercase letter (as ordinary functions do).
+must start with a lowercase letter (as ordinary functions do). The language is described in the paper
+[Answer Set Programs with Intensional Functions and Aggregates](https://arxiv.org/abs/2612.08207).
+
+Programs without such functions work as in clingo, with few exceptions that concern
+[negated literals](#functions-in-rule-bodies). The file
+[docs/design-decisions.md](docs/design-decisions.md) lists the behaviour that was chosen on
+purpose but may be unexpected, including the differences from clingo.
 
 ### Assignment rules
 
@@ -36,25 +41,25 @@ x := 2 :- a.
 fibo(X) := fibo(X-1) + fibo(X-2) :- number(X), X>1.
 ```
 
-The function value is uniques: for each tuple of arguments it takes at most one
+The function value is unique: for each tuple of arguments it takes at most one
 value. Defining two different values for the same arguments is unsatisfiable.
-
-### Choice assignments
 
 ### `#some` assignments
 
-Nondeterminitic assignments can be specified by
+Nondeterministic assignments can be specified by
 `#some{ ... }` choice rules.
 ```prolog
 color(X) := #some{r;g;b} :- country(X).        % each country gets one color
 cell(X,Y) := #some{1..9} :- X=0..8, Y=0..8.    % each cell gets one digit
 next(X) := #some{ Y : edge(X,Y) } :- vertex(X).
 ```
-A `#some{ ... }` choice rule state that **exactly one** value from its set is nondeterministically assigned to the function, if its set is non-empty.
+A `#some{ ... }` choice rule states that **exactly one** value from its set is nondeterministically assigned to the function, if its set is non-empty. Otherwise, the function is undefined.
 A pool or interval on the left stands for several functions, each of which gets its own value.
 For instance, `cell(0..8,0..8) := #some{1..9}.` assigns one digit to each cell.
 
-Alternatviely, we can use the usual syntax clingo choice rules by wrapping the head in braces turns the assignment into a *choice*: the function
+### Choice assignments
+
+Alternatively, we can use the usual syntax of choice rules in clingo. Wrapping the head in braces turns the assignment into a *choice*: the function
 may take the value or be left undefined.
 
 ```prolog
@@ -62,7 +67,8 @@ may take the value or be left undefined.
 ```
 
 Choice assignments combine with cardinality bounds, exactly as clingo choice
-rules do, to force a function to be defined:
+rules do, to force a function to be defined. Unlike with `#some`, there is no answer set
+if there are no candidates:
 
 ```prolog
 { king(C) := X : citizen(X,C) } = 1 :- monarchy(C).
@@ -117,7 +123,12 @@ free(X) :- room(X), not booked(X,Y).                    % there is no Y with boo
 ```
 
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
-a number. Clingo ignores such an `X` instead.
+a number. Clingo ignores such an `X` instead. The same applies to the bounds of negated
+aggregates, as in `not #count{ Y : p(Y) } = X+1`.
+
+As in clingo, `not p(1..2)` and `not p(1;2)` hold if **some** of the values is not in `p`.
+Unlike in clingo, `not p(1..X)` also holds if the interval is empty. To say that none of the
+values is in `p`, write `#false : p(1..2)`.
 
 Functions in the main literal of a conditional literal are experimental, and their
 meaning may change in future releases. Currently, FunASP treats them like clingo treats
@@ -151,6 +162,9 @@ In a choice or an aggregate, comparisons with undefined functions are false:
 { color(X) = red : country(X) } = 2.                    % exactly two countries are red
 ```
 
+Intensional functions are not allowed in disjunctions, nor in conditional literals in heads.
+Move them to the body instead, as in `p(Y) | q :- f(a) = Y.`
+
 ### Showing functions
 
 The `#show` directive with a function signature `f\n` (the paper's notation)
@@ -160,6 +174,9 @@ selects the functions to show:
 #show color\1.
 #show intersection_count\0.
 ```
+
+In contrast, `#show color(fr).` shows the value of `color(fr)` as a term, since functions are
+evaluated in directives, too.
 
 Shown functions are printed below the atoms, like the values of variables in
 clingcon:
@@ -178,6 +195,13 @@ SATISFIABLE
 The option `--out-assign` changes the format. For example,
 `--out-assign='Values:,__csp/2:%0 := %1'` prints `f(t) := v` below the caption
 `Values:`. With `--outf=2`, the JSON output contains terms `__csp(f(t),v)`.
+
+### The option `--prefix-fun`
+
+`funasp` translates each function into a predicate whose name has the prefix `F`, which is
+visible with `--mode=rewrite`. The option `--prefix-fun` changes this prefix. Any prefix is
+accepted, so it is up to you to choose one that does not collide with the predicates of your
+program.
 
 ### Constraints over integers with clingcon
 
