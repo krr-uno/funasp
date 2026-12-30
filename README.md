@@ -119,12 +119,16 @@ free(X) :- room(X), not booked(X,Y).                    % there is no Y with boo
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
 a number. Clingo ignores such an `X` instead.
 
-A conditional literal without negation fails if a function or an arithmetic
-operation in its main literal is undefined:
+Functions in the main literal of a conditional literal are experimental, and their
+meaning may change in future releases. Currently, FunASP treats them like clingo treats
+arithmetic: `p(f(X)) : q(X)` stands for `p(Y) : q(X), f(X) = Y`. Hence, without negation,
+nothing is required where a function or an arithmetic operation is undefined or an
+interval is empty. Add the test `f(X) = _` to require that the function is defined:
 
 ```prolog
-ok :- rich(father(X)) : person(X).                      % false if some X has no father
-ok :- small(X+1) : value(X).                            % false if some X is not a number
+ok :- rich(father(X)) : person(X).                      % each father is rich
+ok :- rich(father(X)) : person(X);                      % ... and
+      father(X) = _   : person(X).                      % each person has a father
 ```
 
 ### Comparisons in rule heads

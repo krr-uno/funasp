@@ -120,29 +120,40 @@ class TestEndToEnd(unittest.TestCase):
                 self.assertCountEqual(self.get_models(show + program), expected)
 
     def test_partial_operations_in_conditional_literals(self):
-        """A conditional literal fails if an operation is undefined for a value."""
+        """A conditional literal requires nothing where an operation is undefined."""
         cases = {
-            "q(0). p(9). ok :- p((1..2)/X) : q(X).": [""],
+            "q(0). p(9). ok :- p((1..2)/X) : q(X).": ["ok"],
             "q(1). p(1..2). ok :- p((1..2)/X) : q(X).": ["ok"],
             "q(1). p(1). ok :- p((1..2)/X) : q(X).": [""],
-            "q(1). p(1). ok :- p(1/(0..1)) : q(1).": [""],
+            "q(1). p(1). ok :- p(1/(0..1)) : q(1).": ["ok"],
             "q(1). p(1..2). ok :- p(2/(1..2)) : q(1).": ["ok"],
-            "q(0). p(1..9). ok :- p((1..2)/0) : q(X).": [""],
-            "q(0). p(1..9). ok :- p((1..2)\\X+3) : q(X).": [""],
+            "q(0). p(1..9). ok :- p((1..2)/0) : q(X).": ["ok"],
+            "q(0). p(1..9). ok :- p((1..2)\\X+3) : q(X).": ["ok"],
             "q(1). p(1..9). ok :- p(6/((1..2)..3)) : q(X).": ["ok"],
-            "q(1). p(0..9). ok :- p(6/((0..2)..3)) : q(X).": [""],
-            "q(1). f(1):=0. p(0..9). ok :- p((1..2)/f(X)) : q(X).": [""],
+            "q(1). p(0..9). ok :- p(6/((0..2)..3)) : q(X).": ["ok"],
+            "q(1). f(1):=0. p(0..9). ok :- p((1..2)/f(X)) : q(X).": ["ok"],
             "q(1). f(1):=1. p(0..9). ok :- p((1..2)/f(X)) : q(X).": ["ok"],
-            "q(1). f(1):=1. p(0..9). ok :- p(f(1..2)/X) : q(X).": [""],
+            "q(1). f(1):=1. p(0..9). ok :- p(f(1..2)/X) : q(X).": ["ok"],
             "q(1). p(0..9). ok :- p((2..1)/X) : q(X).": ["ok"],
+            "q(0). p(0..9). ok :- p(1..X) : q(X).": ["ok"],
+            "q(0..1). p(0..9). ok :- p(1..X) : q(X).": ["ok"],
+            "q(1..2). p(1..2). ok :- p(1..X) : q(X).": ["ok"],
+            "q(1..2). p(1). ok :- p(1..X) : q(X).": [""],
+            "q(0). p(0..9). ok :- not not p(1..X) : q(X).": ["ok"],
+            "q(0). p(0..9). ok :- not p(1..X) : q(X).": ["ok"],
+            "q(0). p(0..9). ok :- X < 1..X : q(X).": ["ok"],
+            "p(0..9). ok :- p((2..4)..3).": ["ok"],
+            "q(1). p(0..9). ok :- p((2..4)..3) : q(1).": ["ok"],
+            "q(1). p(1). { p(2) }. ok :- p(1..2) : q(1).": ["", "ok"],
+            "q(1). p(1). p(2) :- ok. ok :- p(1..2) : q(1).": [""],
+            "q(1). p(1). p(2) :- ok. ok :- not not p(1..2) : q(1).": ["", "ok"],
             "q(a). p(0..9). ok :- p((2..1)/X) : q(X).": ["ok"],
-            "q(1). p(0..9). ok :- p((1..X)/0) : q(X).": [""],
-            "q(0). p(9). ok :- not not p((1..2)/X) : q(X).": [""],
-            "q(1). p(2). ok :- not not p(f(X)+1) : q(X). f(1) := 1 :- ok.": ["", "ok"],
-            "q(1). p(2). ok :- p(f(X)+1) : q(X). f(1) := 1 :- ok.": [""],
+            "q(1). p(0..9). ok :- p((1..X)/0) : q(X).": ["ok"],
+            "q(0). p(9). ok :- not not p((1..2)/X) : q(X).": ["ok"],
+            "q(1). p(2). ok :- not not p(f(X)+1) : q(X). f(1) := 1 :- ok.": ["ok"],
+            "q(1). p(2). ok :- p(f(X)+1) : q(X). f(1) := 1 :- ok.": ["ok"],
             "q(1). p(1..2). ok :- not not p((1..2)/f(X)) : q(X). f(1) := 1 :- ok.": [
-                "",
-                "ok",
+                "ok"
             ],
         }
         for program, expected in cases.items():
@@ -298,18 +309,18 @@ class TestEndToEnd(unittest.TestCase):
             ),
             "conditional literal, undefined function": (
                 "q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }. r :- p(f(X)) : q(X).",
-                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+                ["p(3) q(1) q(2) r\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
             ),
             "conditional literal, doubly negated": (
                 """
                 q(1). q(2). p(3). f(1) := 3. { f(2) := 3 }.
                 r :- not not p(f(X)) : q(X).
                 """,
-                ["p(3) q(1) q(2)\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
+                ["p(3) q(1) q(2) r\nf(1)=3", "p(3) q(1) q(2) r\nf(1)=3 f(2)=3"],
             ),
-            "conditional literal, no self-support": (
+            "conditional literal, assigned function": (
                 "q(1). p(3). f(1) := 3 :- r. r :- p(f(X)) : q(X).",
-                ["p(3) q(1)"],
+                ["p(3) q(1) r\nf(1)=3"],
             ),
             "defined in all cases": (
                 "q(1). q(2). f(1) := 3. { f(2) := 4 }. r :- f(X) = _ : q(X).",
@@ -462,7 +473,7 @@ class TestEndToEnd(unittest.TestCase):
             "aggregate bound": ("a :- (f;2) < #sum{ 3 }.", ["a", "a"]),
             "head aggregate": ("2 { r(f;2) }.", ["r(1) r(2)"]),
             "condition": ("a :- q(2) : q(f;2).", ["a", "a"]),
-            "conditional literal": ("a :- q(f;2) : g(2) = 5.", ["", ""]),
+            "conditional literal": ("a :- q(f;2) : g(2) = 5.", ["a", ""]),
             "weak constraint": (":~ q(2). [(-f;2),7]", ["", ""]),
             "minimize": ("#minimize{ X : X = (-f;2) }.", ["", ""]),
         }

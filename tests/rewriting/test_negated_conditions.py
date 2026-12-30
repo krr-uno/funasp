@@ -111,7 +111,7 @@ class TestNegatedConditions(unittest.TestCase):
         """
         Functions in heads and bounds bind the variables of auxiliary rules.
 
-        For instance, ``X`` in ``s(f(X)) :- p(X+1) : q(Y).`` is bound by ``f(X)``.
+        For instance, ``X`` in ``s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+1) }.`` is bound by ``f(X)``.
         Each case has a program, its rewriting and its answer sets. In rewritten
         programs, ``*`` stands for an anonymous variable.
         """
@@ -128,18 +128,18 @@ class TestNegatedConditions(unittest.TestCase):
             """
         cases = {
             "function in the head": (
-                "s(f(X)) :- p(X+1) : q(Y).",
+                "s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+1) }.",
                 """
-                s(FUN) :- Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
+                s(FUN) :- Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }.
+                AUX1(X) :- p(1*X+1); Ff(X,*).
                 """,
                 ["s(5)"],
             ),
             "nested functions in the head": (
-                "s(g(f(X))) :- p(X+1) : q(Y).",
+                "s(g(f(X))) :- 0 = #count{ Y : q(Y), not p(X+1) }.",
                 """
-                s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
+                s(FUN2) :- Ff(X,FUN); Fg(FUN,FUN2); 0 = #count { Y: q(Y), not AUX1(X) }.
+                AUX1(X) :- p(1*X+1); Ff(X,*).
                 """,
                 ["s(1)"],
             ),
@@ -152,11 +152,11 @@ class TestNegatedConditions(unittest.TestCase):
                 ["s(5)"],
             ),
             "argument and value of an assignment": (
-                "k(f(X)) := g(f(X)) :- p(X+1) : q(Y).",
+                "k(f(X)) := g(f(X)) :- 0 = #count{ Y : q(Y), not p(X+1) }.",
                 """
-                Fk(FUN,FUN3) :- Ff(X,FUN); Fg(FUN,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
-                MDF_k(FUN) :- MDF_g(FUN); Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
-                AUX1(X) :- Ff(X,*); Ff(X,*); __A_0=1*X+1.
+                Fk(FUN,FUN3) :- Ff(X,FUN); Fg(FUN,FUN3); 0 = #count { Y: q(Y), not AUX1(X) }.
+                MDF_k(FUN) :- MDF_g(FUN); Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }.
+                AUX1(X) :- p(1*X+1); Ff(X,*); Ff(X,*).
                 """,
                 ["k(5)=1"],
             ),
@@ -177,11 +177,11 @@ class TestNegatedConditions(unittest.TestCase):
                 ["", "s(5)"],
             ),
             "weak constraint": (
-                "{ s(2) }. :~ p(X+1) : q(Y); s(2). [f(X)] :~ not s(2). [6]",
+                "{ s(2) }. :~ 0 = #count{ Y : q(Y), not p(X+1) }; s(2). [f(X)] :~ not s(2). [6]",
                 """
                 #count { 0,s(2): s(2) }.
-                :~ s(2); Ff(X,FUN); p(1*X+1): q(*); AUX1(X): q(*). [FUN]
-                AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.
+                :~ s(2); Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }. [FUN]
+                AUX1(X) :- p(1*X+1); Ff(X,*).
                 :~ #false: s(2). [6]
                 """,
                 ["", "s(2)"],
@@ -211,21 +211,21 @@ class TestNegatedConditions(unittest.TestCase):
     def test_variables_bound_by_functions_in_directives(self):
         """Functions in the terms of directives bind the variables of auxiliary rules."""
         cases = {
-            "#show s(f(X)) : p(X+1) : q(Y).": "#show s(FUN): Ff(X,FUN);",
-            "#show f(X) : p(X+1) : q(Y).": "#show FUN: Ff(X,FUN);",
-            "#external s(f(X)) : p(X+1) : q(Y).": "#external s(FUN): Ff(X,FUN);",
-            "#edge (f(X),5) : p(X+1) : q(Y).": "#edge (FUN,5): Ff(X,FUN);",
+            "#show s(f(X)) : 0 = #count{ Y : q(Y), not p(X+1) }.": "#show s(FUN): Ff(X,FUN);",
+            "#show f(X) : 0 = #count{ Y : q(Y), not p(X+1) }.": "#show FUN: Ff(X,FUN);",
+            "#external s(f(X)) : 0 = #count{ Y : q(Y), not p(X+1) }.": "#external s(FUN): Ff(X,FUN);",
+            "#edge (f(X),5) : 0 = #count{ Y : q(Y), not p(X+1) }.": "#edge (FUN,5): Ff(X,FUN);",
         }
         for directive, rewritten in cases.items():
             with self.subTest(directive):
                 self.library = Library()  # Restart the numbering of AUX.
                 program = self.control(f"f(1) := 5. {directive}")
                 self.assertIn(
-                    f"{rewritten} p(1*X+1): q(*); AUX1(X): q(*).",
+                    rewritten + " 0 = #count { Y: q(Y), not AUX1(X) }.",
                     program.get_rewritten_program() or "",
                 )
                 self.assertIn(
-                    "AUX1(X) :- Ff(X,FUN); __A_0=1*X+1.",
+                    "AUX1(X) :- p(1*X+1); Ff(X,*).",
                     program.get_rewritten_program() or "",
                 )
 
@@ -280,39 +280,51 @@ class TestNegatedConditions(unittest.TestCase):
                     self.assertEqual(values, expected)
 
     def test_conditional_literals(self):
-        """Main literals fail for undefined functions and undefined arithmetic."""
-        for literal, holds, fails in (
-            ("p(f(X))", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
-            ("f(X) != 5", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
-            ("f(X) = 2", "f(1) := 2. f(2) := 2.", "f(1) := 2."),
-            ("p(X+1)", "", "q(a)."),
-            ("not not p(X+1)", "", "q(a)."),
-            ("X+1 != 5", "", "q(a)."),
-            ("p(6/(X+1))", "", "q(-1)."),
-            ("p(|X|+1)", "", "q(a)."),
-            ("p(X+(1;2))", "", "q(a)."),
-            ("p(X..4)", "", "q(a)."),
-            ("p((X;2)+n)", "", "q(a)."),
-            ("p(f(X)+1)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
-            ("p(f(X)..3)", "f(1) := 2. f(2) := 2.", "f(1) := 2. f(2) := a."),
-            ("f(X+1) = 2", "f(2) := 2. f(3) := 2.", "f(2) := 2. f(3) := 2. q(a)."),
+        """Undefined functions and arithmetic in main literals are ignored as in clingo."""
+        for literal, facts, fails in (
+            ("p(f(X))", "f(1) := 2.", "f(1) := 5."),
+            ("f(X) != 5", "f(1) := 2.", "f(1) := 5."),
+            ("f(X) = 2", "f(1) := 2.", "f(1) := 5."),
+            ("2 = f(X)", "f(1) := 2.", "f(1) := 5."),
+            ("not not f(X) = 2", "f(1) := 2.", "f(1) := 5."),
+            ("p(X+1)", "q(a).", "q(4)."),
+            ("not not p(X+1)", "q(a).", "q(4)."),
+            ("X+1 != 5", "q(a).", "q(4)."),
+            ("p(6/(X+1))", "q(-1).", "q(0)."),
+            ("p(|X|+1)", "q(a).", "q(4)."),
+            ("p(X+(1;2))", "q(a).", "q(3)."),
+            ("p(X..4)", "q(a). q(5).", "q(0)."),
+            ("p((X;2)+n)", "q(a).", "q(4)."),
+            ("p(f(X)+1)", "f(1) := 2. f(2) := a.", "f(1) := 5."),
+            ("p(f(X)..3)", "f(1) := 2. f(2) := a.", "f(1) := 0."),
+            ("f(X+1) = 2", "f(2) := 2. q(a).", "f(2) := 5."),
         ):
-            for facts, expected in ((holds, "ok"), (fails, "")):
-                with self.subTest(literal=literal, facts=facts):
+            for program, expected in ((facts, "ok"), (fails, "")):
+                with self.subTest(literal=literal, facts=program):
                     models = self.models(
                         "#const n=1. q(1..2). p(1..4). f(0) := 0. "
-                        f"{facts} ok :- {literal} : q(X). #show ok/0."
+                        f"{program} ok :- {literal} : q(X). #show ok/0."
+                    )
+                    self.assertEqual(models, [expected])
+
+    def test_conditional_literals_defined(self):
+        """The test whether a function is defined fails if it is undefined."""
+        for literal in ("f(X) = _", "_ = f(X)", "not not f(X) = _"):
+            for facts, expected in (
+                ("f(1) := 2.", ""),
+                ("f(1) := 2. f(2) := a.", "ok"),
+            ):
+                with self.subTest(literal=literal, facts=facts):
+                    models = self.models(
+                        f"q(1..2). {facts} ok :- {literal} : q(X). #show ok/0."
                     )
                     self.assertEqual(models, [expected])
 
     def test_conditional_literals_rewriting(self):
-        """Undefined arithmetic in a main literal is excluded by an auxiliary atom."""
+        """Arithmetic in a main literal is left to clingo."""
         self.assertRewritten(
             "a(Y) :- r(Y), p(X+Y) : q(X).",
-            """
-            a(Y) :- r(Y); p(1*__A_0+0): q(X), __A_0=X+Y; AUX1(X,Y): q(X).
-            AUX1(X,Y) :- q(X); r(Y); __A_1=X+Y.
-            """,
+            "a(Y) :- r(Y); p(1*__A_0+0): q(X), __A_0=X+Y.",
         )
 
     def test_theory_atoms(self):

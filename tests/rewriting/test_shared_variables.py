@@ -69,7 +69,7 @@ CASES = {
     ),
     "conditional literal": (
         "a :- p(f(X),f(X)) : q(X).",
-        "a :- p(FUN,FUN): q(X), f(X)=FUN; f(X)=_: q(X).",
+        "a :- p(FUN,FUN): q(X), f(X)=FUN.",
     ),
     "conditional literal, defined in the condition": (
         "a :- p(f(X)) : q(f(X)).",
@@ -81,8 +81,7 @@ CASES = {
     ),
     "conditional literals with their own variables": (
         "a :- p(f(X)) : q(X); r(f(X)) : s(X).",
-        "a :- p(FUN): q(X), f(X)=FUN; r(FUN2): s(X), f(X)=FUN2; "
-        "f(X)=_: q(X); f(X)=_: s(X).",
+        "a :- p(FUN): q(X), f(X)=FUN; r(FUN2): s(X), f(X)=FUN2.",
     ),
     "different functions with the same value in a condition": (
         "a :- p(f(X),g(X)), b : q(Y), f(X) = g(X).",
