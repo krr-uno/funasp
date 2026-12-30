@@ -56,13 +56,15 @@ a(X) :- q(X), not p(X,Y).            % accepted, Y is local
 t(X) :- not p(X).                    % rejected as unsafe
 ```
 
-There are three limits:
+There are four limits:
 
 - A local variable in the bounds of an interval, as in `a(X) :- q(X), not p(X,X..Y).`, is unsafe.
 - A variable that only occurs in a negated constraint of clingcon, as in
   `c :- not &sum{ a(X+1) } <= 3.`, is unsafe as well, also if `a` is an integer function.
 - Literals with `not not` and negated aggregates bind no variables. For instance,
   `s(X) :- not not f(X) != 5.` and `r(X) :- not #count{ Y : q(Y) } = f(X).` are unsafe.
+- Negated comparisons bind no variables either: `s(X) :- not X != 1.` is unsafe, while clingo
+  reads it as `X = 1`.
 
 This is also why the rewriting turns `not p(X)` into `#false : p(X)`. It only goes back to
 `not p(X)` where the rest of the body binds `X` and no term can be undefined.
@@ -134,6 +136,7 @@ l(N) :- N = #count{ X : not p(f(X)+1), q(X) }. % l(3), since the tuples are expl
   `f(1..2) := #some{1;2}.` has four answer sets.
 - If an argument on the left is undefined, as in `f(X+1) := #some{1;2} :- d(X).` for a symbol
   `X`, nothing is assigned.
+- `f := #some{ X,Y : p(X,Y) }.` assigns the tuple `(X,Y)`, while the paper assigns `X`.
 
 ## Constraints with clingcon
 
@@ -162,13 +165,6 @@ collisions is the responsibility of the user. Do not add a check, and do not rem
   ground faster if they need fewer joins. Measure both before changing a rewriting. For this
   reason, body literals that an auxiliary rule needs are copied if there is only one, and share an
   auxiliary atom only in the cases described in [CLAUDE.md](../CLAUDE.md).
-
-## Known differences that are not decided
-
-These are known, too, but nobody has decided to keep them:
-
-- `f := #some{ X,Y : p(X,Y) }.` assigns the tuple `(X,Y)`, while the paper assigns `X`.
-- `s(X) :- not X != 1.` is unsafe in `funasp`, while clingo reads it as `X = 1`.
 
 ## Known bugs in other projects
 

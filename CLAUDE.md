@@ -17,7 +17,7 @@ funasp parses this superset of the ASP language with the `clingo_funasp` parser,
 
 ## Deliberate behaviour (read before reporting or fixing a bug)
 
-The main reference for the language is the [paper](https://arxiv.org/abs/2612.08207). For syntax that it does not cover, coherence with the paper and with clingo 6 decides. Jorge has decided several cases that look like bugs but are not. [docs/design-decisions.md](docs/design-decisions.md) lists them with examples and the known open questions; keep it up to date when a decision is made or changed. In short:
+The main reference for the language is the [paper](https://arxiv.org/abs/2612.08207). For syntax that it does not cover, coherence with the paper and with clingo 6 decides. Jorge has decided several cases that look like bugs but are not. [docs/design-decisions.md](docs/design-decisions.md) lists them with examples; keep it up to date when a decision is made or changed. In short:
 
 - **Undefined terms:** `not l` is true if `l` has an undefined function or undefined arithmetic, including empty intervals (`not p(1..0)`) and the bounds of negated aggregates. Clingo differs.
 - **Negated intervals and pools:** `not p(1..2)` holds if some value is not in `p`. Never copy a rule once per value.
