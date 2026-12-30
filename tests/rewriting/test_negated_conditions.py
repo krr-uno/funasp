@@ -675,6 +675,121 @@ class TestNegatedConditions(unittest.TestCase):
                         [f"n({counts[0]})", f"n({counts[1]}) p(5)"],
                     )
 
+    def test_counted_comparisons(self):
+        """Comparisons are counted by their variables, also if some are equal."""
+        facts = "q(1..4). f(1..2) := 1."
+        cases = {
+            "f(1) = 1; f(1) = 1": 2,
+            "f(X) = 1": 2,
+            "f(X) = 1; f(1) = 1": 3,
+            "f(X\\2) = 1 : q(X)": 2,
+            "f(X+1) = 1 : q(X)": 1,
+            "f(1..2) = 1": 1,
+            "f(X) = Y : q(X), q(Y)": 2,
+        }
+        for elements, number in cases.items():
+            with self.subTest(elements):
+                program = f"{facts} n(N) :- N = {{ {elements} }}. #show n/1."
+                self.assertEqual(self.models(program), [f"n({number})"])
+
+    def test_counted_comparison_rewriting(self):
+        """A single equation in a set aggregate needs no auxiliary atom."""
+        self.assertRewritten(
+            "f(1) := 1. n :- { f(X) = Y : q(X,Y) } > 1.",
+            """
+            Ff(1,1).
+            MDF_f(1).
+            n :- #count { 3,X,Y: q(X,Y), Ff(X,Y) } > 1.
+            """,
+        )
+
+    def test_comparisons_in_heads(self):
+        """Comparisons in choices and head aggregates do not assign values."""
+        cases = {
+            "f := 1 :- a. { f = 2; f = 3 }.": [""],
+            "f := 1 :- a. { f = 2 } = 1.": [],
+            "{ f := 1 }. { f = 1; f = 2 } = 1.": ["f=1"],
+            "f := 1 :- a. #count{ 1 : f = 2 } >= 1.": [],
+            "f(1) := 1 :- a. g := 1. 1 = #count{ 1 : f(1) = g }.": [],
+            "f := 1. 1 = #count{ 1 : f = 1 }.": ["f=1"],
+            "f(1..2) := 1. { f(X) = 1 : X = 1..3 } = 2.": ["f(1)=1 f(2)=1"],
+            "f(1..2) := 1. { f(X) = 1 } = 2.": ["f(1)=1 f(2)=1"],
+            "f(1..2) := 1. { f(X) = 1 } = 1.": [],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertEqual(self.models(f"{program} #defined a/0."), expected)
+
+    def test_comparison_as_head(self):
+        """A comparison as the whole head only applies to defined functions."""
+        # The values 0, 1 and 2 of f for which the head holds.
+        cases = {
+            "f = 1": {1},
+            "f != 1": {0, 2},
+            "f < 1": {0},
+            "f+1 = 2": {1},
+            "not f = 1": {0, 2},
+            "not not f = 1": {1},
+        }
+        for head, values in cases.items():
+            with self.subTest(head):
+                self.assertCountEqual(
+                    self.models(f"{{ f := 0..2 }} 1. {head}."),
+                    ["", *(f"f={value}" for value in values)],
+                )
+        self.assertEqual(self.models("{ f := 0..2 } 1. :- not f = 1."), ["f=1"])
+
+    def test_negated_intervals_in_heads(self):
+        """In a head, a negated literal with a condition holds for one of its values."""
+        facts = "q(1). p(1). #show a/0."
+        for literal, holds in {
+            "not p(1..2)": True,
+            "not p(1;2)": True,
+            "not p(1..1)": False,
+            "not p(1..0)": True,
+        }.items():
+            with self.subTest(literal):
+                self.assertEqual(
+                    self.models(f"{facts} a ; {literal} : q(1)."),
+                    ["" if holds else "a"],
+                )
+                self.assertEqual(
+                    self.models(f"{facts} 1 = #count{{ 1 : {literal} : q(1) }}."),
+                    [""] if holds else [],
+                )
+        # Without a condition, there is one rule for each value.
+        self.assertEqual(self.models(f"{facts} a ; not p(1..2)."), ["a"])
+
+    def test_local_variables(self):
+        """Variables that only occur in a negated literal are local to it."""
+        facts = (
+            "q(1..2). r(1,2,1). r(2,1,1). r(2,2,2). f(1) := 1. #show a/0. #show a/1."
+        )
+        cases = {
+            "a(X) :- q(X), not r(X,Y,1).": "",
+            "a(X) :- q(X), not r(X,Y,1..2).": "a(1)",
+            "a(X) :- q(X), not r(X,Y,(1;2)).": "a(1)",
+            "a(X) :- q(X), not r(X,Y,1..1).": "",
+            "a(X) :- q(X), not r(X,Y,1..0).": "a(1) a(2)",
+            "a :- not r(X,Y,1..2).": "",
+            "a :- not r(X,Y,1..2), not r(X,1,1).": "",
+            "a :- not r(X,Y,2..3), not r(X,3,1).": "a",
+            "a :- not f(X) = 1..1.": "",
+            "a :- not f(X) = 1..2.": "a",
+            "a :- not f(X) = (1;2).": "a",
+        }
+        for rule, expected in cases.items():
+            with self.subTest(rule):
+                self.assertEqual(self.models(f"{facts} {rule}"), [expected])
+        for rule in (
+            "a(X) :- not r(X,1,1..2).",
+            "a :- not q(X..3).",
+            "a :- not q(X+Y).",
+            "a :- not X < 1..2.",
+        ):
+            with self.subTest(rule), self.assertRaises(RuntimeError):
+                self.models(f"{facts} {rule}")
+
     def test_head_definedness(self):
         """A doubly negated definedness test in a head acts as a constraint."""
         rule = "not not f(X) = _ :- q(X)."

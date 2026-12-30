@@ -125,7 +125,8 @@ class Head:
     """
     A head that assigns a value to a function or derives an atom.
 
-    The kind is ``atom``, ``assign``, ``some``, ``choice``, ``count`` or ``constraint``.
+    The kind is ``atom``, ``assign``, ``some``, ``choice``, ``count``, ``constraint``, or
+    ``tests`` or ``tested`` for a choice or a head aggregate that ranges over a comparison.
     """
 
     kind: str
@@ -141,6 +142,8 @@ class Head:
             "assign": f"{self.target} := {self.value}",
             "some": f"{self.target} := #some{{ Z : d(Z), {self.condition} }}",
             "count": f"{self.target} := #count{{ Z : d(Z), {self.condition} }}",
+            "tests": f"{{ {self.condition} : d(Z) }}{self.bound}",
+            "tested": f"#count{{ Z : {self.condition} : d(Z) }}{self.bound}",
             "choice": f"{{ {self.target} := Z : d(Z), {self.condition} }}{self.bound}",
         }[self.kind]
 
@@ -252,6 +255,21 @@ class Generator:
             return Literal(self.sign(), function, "=", Term("_"))
         return self.comparison(variables)
 
+    def local_literal(self, variables: Sequence[str]) -> Literal:
+        """Generate a negated literal with the local variable ``W``."""
+        local = Term("W")
+        self.has_arithmetic = True
+        value = self.term(variables, 1)
+        self.has_arithmetic = False
+        atom = Term("p", ((Term("", ((local, value),)),),))
+        return self.random.choice(
+            [
+                Literal("not ", atom),
+                Literal("not ", Term("f", ((local,),)), "=", value),
+                Literal("not ", Term("h", ((local, value),)), "=", Term("_")),
+            ]
+        )
+
     def condition(self, variables: Sequence[str]) -> Literal:
         """Generate a literal of a body or condition, where negated ones may have arithmetic."""
         if self.random.random() < 0.8:
@@ -265,6 +283,8 @@ class Generator:
         """Generate a body literal."""
         local = [*variables, "Z"]
         number = self.random.random()
+        if number < 0.1:
+            return self.local_literal(variables)
         if number < 0.6:
             return self.condition(variables)
         if number < 0.75:
@@ -294,9 +314,22 @@ class Generator:
     def head(self, variables: Sequence[str]) -> Head:
         """Generate a head."""
         kind = self.random.choices(
-            ["atom", "assign", "some", "choice", "count", "constraint"],
-            [3, 3, 2, 2, 1, 1],
+            [
+                *("atom", "assign", "some", "choice", "count", "constraint"),
+                *("tests", "tested"),
+            ],
+            [3, 3, 2, 2, 1, 1, 1, 1],
         )[0]
+        if kind in ("tests", "tested"):
+            local = [*variables, "Z"]
+            literal = self.comparison(local)
+            if self.random.random() < 0.3:
+                self.has_arithmetic = True
+                literal = replace(self.comparison(local), sign="not ")
+                self.has_arithmetic = False
+            literal = expand(literal)[0]
+            bound = self.random.choice(["", " = 1", " <= 1", " >= 2"])
+            return Head(kind, None, None, literal, bound if kind == "tests" else " = 1")
         if kind == "constraint":
             return Head(kind)
         if kind == "atom":
@@ -558,7 +591,17 @@ class Translator:
         for node in body:
             literals.extend(self.body_literal(node, variables))
         text = ""
-        if head.kind == "atom":
+        if head.kind in ("tests", "tested"):
+            assert head.condition is not None
+            literal = head.condition
+            names = sorted({"0"} | variables_of(literal.left, literal.right))
+            terms = "Z" if head.kind == "tested" else ",".join(names)
+            if not head.bound:
+                # A choice without bounds that assigns nothing has no effect.
+                return
+            element = f"{terms} : d(Z), {self.lifted(literal)}"
+            literals.append(f"not #count{{ {element} }}{head.bound}")
+        elif head.kind == "atom":
             assert head.target is not None
             text = self.flat(head.target, literals)
         elif head.kind != "constraint":
