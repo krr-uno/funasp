@@ -15,6 +15,7 @@ from clingo_funasp.symbol import Symbol
 
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
+    AST,
     FreshVariableGenerator,
     make_equation,
     positive_atom,
@@ -51,6 +52,25 @@ AST_T = TypeVar(
     ast.terms.TermUnaryOperation,
     ast.terms.TermVariable,
 )
+
+
+def is_intensional_term(
+    term: AST | Symbol, intensional_functions: Set[SymbolSignature]
+) -> bool:
+    """Return whether a node is a term over an intensional function."""
+    if isinstance(term, ast.terms.TermFunction):
+        # An external function like ``@f(X)`` is computed by a script.
+        return not term.external and any(
+            SymbolSignature(term.name, len(entry.arguments)) in intensional_functions
+            for entry in term.pool
+        )
+    if isinstance(term, ast.terms.TermSymbolic):
+        term = term.symbol
+    return (
+        isinstance(term, Symbol)
+        and term.type == symbol.SymbolType.Function
+        and SymbolSignature(term.name, len(term.arguments)) in intensional_functions
+    )
 
 
 def unnest_functions[
@@ -110,22 +130,9 @@ class UnnestFunctionsInLiteralsTransformer:
         self.unnested_functions = []
         return unnested
 
-    def _is_intensional(self, name: str, arity: int) -> bool:
-        """Return whether the given function signature is intensional."""
-        return SymbolSignature(name, arity) in self.intensional_functions
-
-    def _is_intensional_term(self, term: ast.terms.TermOrProjection | Symbol) -> bool:
+    def _is_intensional_term(self, term: AST | Symbol) -> bool:
         """Return whether the given term is an intensional function term."""
-        if isinstance(term, ast.terms.TermFunction):
-            # An external function like ``@f(X)`` is computed by a script.
-            return not term.external and any(
-                self._is_intensional(term.name, len(p.arguments)) for p in term.pool
-            )
-        if isinstance(term, ast.terms.TermSymbolic):
-            term = term.symbol
-        if isinstance(term, symbol.Symbol) and term.type == symbol.SymbolType.Function:
-            return self._is_intensional(str(term.name), len(term.arguments))
-        return False
+        return is_intensional_term(term, self.intensional_functions)
 
     @singledispatchmethod
     def unnest(

@@ -146,13 +146,25 @@ class TestControl(unittest.TestCase):
                 self.assertEqual([str(model) for model in control.solve()], expected)
 
     def test_constraints_of_earlier_calls(self):
-        """The uniqueness constraint of a function is not repeated in later calls."""
+        """The program has all calls, and a uniqueness constraint is not repeated."""
         control = Control(self.library, ["0"])
         control.parse_string("f := 1.")
         control.parse_string("p(f).")
         self.assertEqual(
-            control.get_rewritten_program(), "#program base.\np(FUN) :- Ff(FUN)."
+            control.get_rewritten_program(),
+            "#program base.\nFf(1).\nMDF_f.\n"
+            " :- MDF_f; 1 < #count { V: Ff(V) }.\n"
+            "#program base.\np(FUN) :- Ff(FUN).",
         )
+
+    def test_function_that_does_not_depend_on_reassigned_one(self):
+        """No constraint is added if the auxiliary atoms do not use the other function."""
+        control = Control(self.library, ["0"])
+        control.parse_string("f(1) := 1. g := 1 :- f(X) = Y.")
+        control.parse_string("f(2) := 2.")
+        rewritten = control.get_rewritten_program()
+        self.assertIn("\nMDF_g.\n", rewritten)
+        self.assertEqual(rewritten.count("V: Fg(V)"), 1)
 
     def test_functions_of_failed_calls(self):
         """A call that fails does not declare its functions."""

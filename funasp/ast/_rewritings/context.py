@@ -19,7 +19,7 @@ class RewriteContext:
 
     def __init__(
         self,
-        lib: Library = Library(),
+        lib: Library | None = None,
         prefix_function: str = "F",
         *,
         intensional_functions: set[SymbolSignature] | None = None,
@@ -35,6 +35,7 @@ class RewriteContext:
         """
         Initialize the RewriteContext instance.
 
+        A new library is created if none is given.
         ``constants`` are the names of the constants defined outside of the
         statements to rewrite, e.g., with the option ``-c``. ``known_functions``
         are the intensional functions assigned outside of these statements, whose
@@ -48,7 +49,7 @@ class RewriteContext:
         ``integer_functions`` are the functions declared with ``&int`` outside of the
         statements.
         """
-        self.lib = lib
+        self.lib = Library() if lib is None else lib
         self.show_assignments = show_assignments
         self.is_complete = is_complete
         self.prefix_function = prefix_function

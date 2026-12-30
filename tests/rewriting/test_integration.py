@@ -483,8 +483,8 @@ class TestRewriteStatements(unittest.TestCase):
             #show g(X,Y) : dom(X,Y), not g(X) = Y.
             """,
             """
-            #show f(X): dom(X); #false: Ff(X).
-            #show g(X,Y): dom(X,Y); #false: Fg(X,Y).
+            #show f(X): dom(X); not Ff(X).
+            #show g(X,Y): dom(X,Y); not Fg(X,Y).
             :- Ff(_); 1 < #count { V: Ff(V) }.
             :- Fg(X0,_); 1 < #count { V: Fg(X0,V) }.
             """,
@@ -643,7 +643,7 @@ class TestRewriteStatements(unittest.TestCase):
             person(X) :- Fmother(X,_).
             male(Y) :- Ffather(_,Y).
             female(Y) :- Fmother(_,Y).
-            orphan(X) :- person(X); #false: Ffather(X,*); #false: Fmother(X,*).
+            orphan(X) :- person(X); not Ffather(X,*); not Fmother(X,*).
             Fn_orphan(W) :- W = #count { X: orphan(X) }.
             MDF_n_orphan :- W = #count { X: orphan(X) }.
             :- MDF_father(X0); 1 < #count { V: Ffather(X0,V) }.
@@ -1100,7 +1100,7 @@ class TestRewriteStatements(unittest.TestCase):
             MDF_start :- W = #min { X: vertex(X) }.
             visited(FUN2) :- Fstart(FUN); Fnext(FUN,FUN2).
             visited(FUN) :- visited(X); Fnext(X,FUN).
-            :- vertex(X); #false: visited(X).
+            :- vertex(X); not visited(X).
             :- MDF_next(X0); 1 < #count { V: Fnext(X0,V) }.
             :- MDF_start; 1 < #count { V: Fstart(V) }.
             """,

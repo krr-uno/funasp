@@ -16,9 +16,9 @@ ASP program, mirroring the old FASP-node pipeline:
    functions into auxiliary rules, add rules deriving the function terms that may be
    assigned, unnest intensional functions, rename parser prefixes to the configured
    prefix, rewrite functional equalities into prefixed literals, let the theory solver
-   rewrite its theory atoms, and run clingo's statement rewriting. Constants and the
-   parameters of the
-   current program part are protected from clingo's simplifications.
+   rewrite its theory atoms, turn conditional literals back into negated ones where this
+   has the same meaning, and run clingo's statement rewriting. Constants and the
+   parameters of the current program part are protected from clingo's simplifications.
 3. Append the uniqueness constraints to the program parts that assign the functions.
    Add constraints telling clasp which functions are surely defined where the program
    tests it. If requested by the context, show assignments as terms that clingo prints as such.
@@ -50,6 +50,7 @@ from .pools import expand_pools
 from .prefixes import rename_prefixes
 from .program_parameters import rename_program_parameters
 from .show_assignments import select_shown_functions
+from .simplified_negation import simplify_negated_literals
 from .some_assignments import (
     bind_some_arguments,
     is_some_assignment,
@@ -127,7 +128,7 @@ def rewrite_statements(
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))
         stmt.rewrite(partial(rewrite_negated_body_literals, context))
         for clingo_stmt in stmt.rewritten:
-            functions = collect_intensional_function_signatures(context, clingo_stmt)
+            functions = collect_intensional_function_signatures(clingo_stmt)
             context.intensional_functions |= functions
             parts.assign(functions)
             context.constrained_functions |= functions
@@ -146,6 +147,7 @@ def rewrite_statements(
         stmt.rewrite(partial(rename_prefixes, context))
         stmt.rewrite(partial(prefix_comparisons, context))
         stmt.rewrite(partial(rewrite_theory_atoms, context))
+        stmt.rewrite(partial(simplify_negated_literals, context))
         stmt.rewrite(partial(clingo_rewrite_wrapper, context, stmt))
 
     context.set_program_parameters(())

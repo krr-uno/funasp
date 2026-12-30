@@ -225,7 +225,7 @@ def _definedness_literals(
     ]
 
 
-def _bound_variables(
+def bound_variables(
     context: RewriteContext, body: Iterable[ast.body.BodyLiteral]
 ) -> set[str]:
     """Return named variables that are surely bound by the given body."""
@@ -341,7 +341,7 @@ def _share_body(
     if sum(not _is_unconditional(literal) for literal in statement.body) < 2:
         return [statement]
     variables = _global_body_variables(statement)
-    if not variables <= _bound_variables(context, statement.body):
+    if not variables <= bound_variables(context, statement.body):
         return [statement]
     used = sorted(variables & collect_variables(statement.head))
     auxiliary_name = context.lib.fresh_auxiliary_name()
@@ -427,7 +427,7 @@ def _guarantee(
         for term in values
     ]
     variables = set[str]().union(*map(collect_variables, terms))
-    bound = _bound_variables(context, [*statement.body, *equations])
+    bound = bound_variables(context, [*statement.body, *equations])
     if not variables | _global_body_variables(statement) <= bound:
         return None
     is_choice = not isinstance(head, ast.head.HeadSimpleLiteral)
@@ -512,7 +512,7 @@ def _weaker_body(
     replaced = [(term, atom(term.name, term)) for term in terms]
     while True:
         literals = [*(literal for _, literal in replaced), *kept]
-        bound = _bound_variables(context, literals)
+        bound = bound_variables(context, literals)
         # In ``h(X+Y)``, the variable ``Y`` may only be bound by the value of a function.
         remaining = [
             entry
@@ -532,6 +532,10 @@ def _weaker_body(
     joined = _components(literals, not_local, required)
     if len(joined) > len(_components(statement.body, not_local, required)):
         return None
+    connected = [literal for _, group in joined for literal in group]
+    replaced = [
+        entry for entry in replaced if any(entry[1] is other for other in connected)
+    ]
     signatures = [term_signature(term) for term, _ in replaced]
     names: list[str] | None = None
     for function in dict.fromkeys(function for function, _, _ in assignments):
@@ -539,12 +543,7 @@ def _weaker_body(
         if names is None:
             return None
     assert names is not None
-    connected = [literal for _, group in joined for literal in group]
-    result = [
-        atom(name, term)
-        for name, (term, literal) in zip(names, replaced)
-        if any(literal is other for other in connected)
-    ]
+    result = [atom(name, term) for name, (term, _) in zip(names, replaced)]
     result.extend(
         literal
         for literal in kept
@@ -599,7 +598,7 @@ def derive_assigned_terms(
         required = variables | global_body_variables
         required = required.union(*map(collect_variables, literals)) - {"_"}
         terms = _intensional_functions(context, value)
-        if terms and not required <= _bound_variables(
+        if terms and not required <= bound_variables(
             context, [*statement.body, *literals]
         ):
             literals.extend(

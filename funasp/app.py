@@ -78,7 +78,7 @@ class FaspApp(App):
             self._errors.append(e)
             return
         except RuntimeError as e:
-            if "rewriting failed" == e.args[0]:
+            if e.args[:1] == ("rewriting failed",):
                 self._errors.append(e)
                 return
             raise e  # pragma: no cover
@@ -102,7 +102,10 @@ class FaspApp(App):
             )
         if any(
             isinstance(error, RewritingException)
-            or (isinstance(error, RuntimeError) and error.args[0] == "rewriting failed")
+            or (
+                isinstance(error, RuntimeError)
+                and error.args[:1] == ("rewriting failed",)
+            )
             for error in self._errors
         ):
             print(

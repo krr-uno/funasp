@@ -40,7 +40,6 @@ _TheoryAtom = ast.body.BodyTheoryAtom | ast.head.HeadTheoryAtom
 
 #: The attributes of a directive in which a pool stands for several directives.
 _DIRECTIVES: dict[Any, tuple[str, ...]] = {
-    ast.statements.StatementEdge: (),
     ast.statements.StatementExternal: ("atom", "external_type"),
     ast.statements.StatementHeuristic: ("atom", "weight", "priority", "modifier"),
     ast.statements.StatementProject: ("atom",),
@@ -180,6 +179,9 @@ def expand_pools(
         heads = [{"head": head} for head in expander.expand_part(statement.head)]
     elif isinstance(statement, ast.statements.StatementWeakConstraint):
         heads = [{"tuple": tuple_} for tuple_ in expander.expand(statement.tuple)]
+    elif isinstance(statement, ast.statements.StatementEdge):
+        edges = [new for edge in statement.pool for new in expander.expand(edge)]
+        heads = [{"pool": [edge]} for edge in edges]
     elif isinstance(statement, tuple(_DIRECTIVES)):
         names = [
             name
@@ -192,9 +194,6 @@ def expand_pools(
                 *(expander.expand(getattr(statement, name)) for name in names)
             )
         ]
-        if isinstance(statement, ast.statements.StatementEdge):
-            edges = [new for edge in statement.pool for new in expander.expand(edge)]
-            heads = [{"pool": [edge]} for edge in edges]
     else:
         return [statement]
     # The checks above ensure that the statement has a body.

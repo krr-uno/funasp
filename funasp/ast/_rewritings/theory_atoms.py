@@ -247,7 +247,7 @@ class TheoryAtomUnnester:
             element.tuple,
         )
         condition = map_none(
-            lambda literal: transformer.unnest(literal, outer=False), element.condition
+            lambda literal: transformer.unnest(literal), element.condition
         )
         update: dict[str, Any] = {}
         if terms is not None:

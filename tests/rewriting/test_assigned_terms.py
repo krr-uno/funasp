@@ -93,8 +93,8 @@ CASES = {
     "value binds a variable of the body": (
         "f(X) := g(Y) :- q(X), not q(Y).",
         """
-        Ff(X,FUN) :- q(X); Fg(Y,FUN); #false: q(Y).
-        MDF_f(X) :- MDF_g_end(Y); q(X); #false: q(Y).
+        Ff(X,FUN) :- q(X); Fg(Y,FUN); not q(Y).
+        MDF_f(X) :- MDF_g_end(Y); q(X); not q(Y).
         """,
     ),
     "body with an assigned variable": (

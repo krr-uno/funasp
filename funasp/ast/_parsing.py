@@ -1,21 +1,12 @@
-from typing import Sequence
+from typing import Callable, Sequence
 
 from clingo_funasp import ast
-from clingo_funasp.core import Library, Location, Message, MessageCode, Position
+from clingo_funasp.core import Library, Location, Message, Position
 
 from funasp import core
 from funasp.util.ast import ParsingException, SyntacticError
 
 from ._core import Statement
-
-
-def _syntactic_errors(library: core.Library) -> list[SyntacticError]:
-    """Return the errors that the parser reported, without other messages."""
-    return [
-        _process_error(library.library, message)
-        for message in library.error_messages
-        if message.code == MessageCode.Error
-    ]
 
 
 def _process_error(library: Library, message: Message) -> SyntacticError:
@@ -25,6 +16,32 @@ def _process_error(library: Library, message: Message) -> SyntacticError:
         position = Position(library, "<unknown>", 0, 0)
         location = Location(position, position)
     return SyntacticError(location, message.text)
+
+
+def _parse(
+    library: core.Library,
+    parse: Callable[[Callable[[ast.statements.Statement], None]], None],
+) -> list[Statement]:
+    """
+    Return the statements that a parser passes to its callback.
+
+    If parsing fails, the errors of this call are raised as a ParsingException. Errors
+    of previous operations are kept in the library.
+    """
+    parsed: list[Statement] = []
+    saved_errors = library.error_messages
+    library.error_messages = []
+    try:
+        parse(lambda stmt: parsed.append(Statement(library.library, stmt)))
+    except RuntimeError as e:
+        if str(e) != "parsing failed":  # pragma: no cover
+            raise e
+        raise ParsingException(
+            [_process_error(library.library, m) for m in library.error_messages]
+        )
+    finally:
+        library.error_messages = saved_errors
+    return parsed
 
 
 def parse_string(library: core.Library, code: str) -> list[Statement]:
@@ -41,27 +58,12 @@ def parse_string(library: core.Library, code: str) -> list[Statement]:
     Raises:
         Raises ParsingError if parsing fails.
     """
-    parsed: list[Statement] = []
-    # The error messages are stored to restore them after parsing
-    # The library is set to have no error messages during parsing
-    # This avoids mixing errors from previous operations with parsing errors
-    # This errors will be returned in the ParsingError if parsing fails
-    saved_errors = library.error_messages
-    library.error_messages = []
-    try:
-        ast.parse_string(
-            library.library,
-            code,
-            lambda stmt: parsed.append(Statement(library.library, stmt)),
-            logger=library.clingo_logger,
-        )
-    except RuntimeError as e:
-        if str(e) != "parsing failed":  # pragma: no cover
-            raise e
-        raise ParsingException(_syntactic_errors(library))
-    finally:
-        library.error_messages = saved_errors
-    return parsed
+    return _parse(
+        library,
+        lambda callback: ast.parse_string(
+            library.library, code, callback, logger=library.clingo_logger
+        ),
+    )
 
 
 def parse_files(library: core.Library, files: Sequence[str]) -> list[Statement]:
@@ -78,24 +80,9 @@ def parse_files(library: core.Library, files: Sequence[str]) -> list[Statement]:
     Raises:
         Raises ParsingError if parsing fails.
     """
-    parsed: list[Statement] = []
-    # The error messages are stored to restore them after parsing
-    # The library is set to have no error messages during parsing
-    # This avoids mixing errors from previous operations with parsing errors
-    # This errors will be returned in the ParsingError if parsing fails
-    saved_errors = library.error_messages
-    library.error_messages = []
-    try:
-        ast.parse_files(
-            library.library,
-            files,
-            lambda stmt: parsed.append(Statement(library.library, stmt)),
-            logger=library.clingo_logger,
-        )
-    except RuntimeError as e:
-        if str(e) != "parsing failed":  # pragma: no cover
-            raise e
-        raise ParsingException(_syntactic_errors(library))
-    finally:
-        library.error_messages = saved_errors
-    return parsed
+    return _parse(
+        library,
+        lambda callback: ast.parse_files(
+            library.library, files, callback, logger=library.clingo_logger
+        ),
+    )

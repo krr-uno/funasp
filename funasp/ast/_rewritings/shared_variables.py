@@ -20,12 +20,13 @@ conditional literals as well. The equations in a condition only hold there. Term
 may have several values, like ``f(1..2)`` or ``f(_)``, keep their own variables.
 """
 
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library
 
-from funasp.util.ast import AST, has_several_values
+from funasp.ast._rewritings.collectors import collect_variables
+from funasp.util.ast import AST, contains, is_interval_or_pool
 
 #: The variable that stands for the value of each term.
 _Values = dict[ast.terms.TermOrProjection, ast.terms.TermVariable]
@@ -33,19 +34,13 @@ _Values = dict[ast.terms.TermOrProjection, ast.terms.TermVariable]
 
 def _may_differ(node: AST) -> bool:
     """Return whether two occurrences of a term may stand for different terms."""
-    found = (
-        isinstance(node, ast.terms.Projection)
-        or (isinstance(node, ast.terms.TermVariable) and node.anonymous)
-        or (isinstance(node, ast.terms.TermFunction) and node.external)
-        or has_several_values(node)
+    return contains(
+        node,
+        lambda child: isinstance(child, ast.terms.Projection)
+        or (isinstance(child, ast.terms.TermVariable) and child.anonymous)
+        or (isinstance(child, ast.terms.TermFunction) and child.external)
+        or is_interval_or_pool(child),
     )
-
-    def visit(child: AST) -> None:
-        nonlocal found
-        found = found or _may_differ(child)
-
-    node.visit(visit)
-    return found
 
 
 def _equated_variable(literal: Any) -> ast.terms.TermVariable | None:
@@ -186,3 +181,31 @@ def share_variables(
     result = _VariableSharer(library, generated).share_in_statement(statement)
     assert isinstance(result, ast.statements.Statement)
     return result
+
+
+def share_equations(
+    library: Library, equations: Sequence[ast.literals.LiteralComparison]
+) -> list[ast.literals.LiteralComparison]:
+    """
+    Use the same variable for equal terms in equations like ``f(X) = FUN``.
+
+    Unnesting has generated the variables on the right and uses them nowhere else than
+    on the left of other equations.
+    """
+    if len(equations) < 2:
+        return list(equations)
+    location = equations[0].location
+    false = ast.literals.LiteralBoolean(
+        library, location, ast.literals.Sign.NoSign, False
+    )
+    rule = ast.statements.StatementRule(
+        library,
+        location,
+        ast.head.HeadSimpleLiteral(library, false),
+        [ast.body.BodySimpleLiteral(library, equation) for equation in equations],
+    )
+    generated = set[str]().union(
+        *(collect_variables(equation.right[0].term) for equation in equations)
+    )
+    shared: Any = share_variables(library, rule, generated)
+    return [literal.literal for literal in shared.body]
