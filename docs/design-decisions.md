@@ -118,7 +118,8 @@ releases and may be reconsidered.
 
 A set aggregate is an abbreviation of a `#count` with the tuples that clingo gives it: the term
 for an atom, and the variables for a comparison. So atoms are counted by the *value* of a
-function, also under `not`, and comparisons by their variables:
+function, also under `not`, and comparisons by their variables. A pool does not change this:
+`{ X != (3;4) : q(X) }` counts each `X` at most once.
 
 ```prolog
 f(1;2) := 5. p(5). q(1..3).          % f(3) is undefined

@@ -731,6 +731,101 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(facts + program), expected)
 
+    def test_pools_in_counted_comparisons(self):
+        """A pool does not change how often a comparison counts, as in clingo."""
+        facts = "q(1..2). p(1). #show n/1. "
+        cases = {
+            "comparison": ("n(N) :- N = { X != (3;4) : q(X) }.", ["n(2)"]),
+            "without variables": ("n(N) :- N = { 3 != (1;2) }.", ["n(1)"]),
+            "negated": ("n(N) :- N = { not 3 = (1;2) }.", ["n(1)"]),
+            "variable in the pool": (
+                "n(N) :- N = { 1 != (X;4) : X = 2..3 }.",
+                ["n(2)"],
+            ),
+            "global variable": (
+                "n(X+N) :- X = 5, q(Y), N = { 1 < (X;Y;X*Y) }.",
+                ["n(6)"],
+            ),
+            "condition": ("n(N) :- N = { 3 = 3 : 2 != (1;3) }.", ["n(1)"]),
+            "truth value": ("n(N) :- N = { #true : q(1;2) }.", ["n(1)"]),
+            "negated condition": (
+                "n(N) :- N = { X < 5 : q(X;X), not p(X;3) }.",
+                ["n(2)"],
+            ),
+            "several elements": ("n(N) :- N = { 3 != (1;2); 3 != (1;2) }.", ["n(2)"]),
+            "atoms": ("n(N) :- N = { q(X) : q(X), X != (3;4) }.", ["n(2)"]),
+            "choice": ("{ 3 != (1;2) } = 2.", []),
+            "negated aggregate": (
+                "n(Z) :- q(Z), not 2 { X != (Z;4) : q(X), X != Z }.",
+                ["n(1) n(2)"],
+            ),
+            "function": (
+                "f(1) := 1. n(N) :- N = { f(X) != (3;4) : q(X) }.",
+                ["n(1)"],
+            ),
+            "undefined function in the pool": (
+                "f(1) := 1. n(N) :- N = { X != (f(X);4) : q(X) }.",
+                ["n(2)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
+    def test_negation_below_conditional_heads(self):
+        """Negated literals do not make a condition depend positively on its head."""
+        facts = "d(1..2). #show r/1. #show a/0. a | r(X) : q(X). "
+        cases = {
+            "atom": ("q(X) :- d(X), not r(X).", ["a"]),
+            "arithmetic": ("q(X) :- d(X), not r(X+1).", ["a", "r(1)", "r(2)"]),
+            "function": ("f(1) := 1. q(X) :- d(X), not r(f(X)).", ["a", "r(2)"]),
+            "local variable": ("q(X) :- d(X), not s(X,Y). s(X,X) :- r(X).", ["a"]),
+            "conditional literal": (
+                "q(X) :- d(X), #false : r(X+1).",
+                ["a", "r(1)", "r(2)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
+    def test_variables_bound_step_by_step(self):
+        """Literals that need other variables are only used if these are available."""
+        facts = "d(0..2). r(9,2). e(4,0..2). #show h/1. "
+        count = "#count{ Z : d(Z) }"
+        unknown = "#count{ Z : d(Z), not Z = W+1 }"
+        cases = {
+            "product": (f"h(W) :- N = {unknown}, r(N*N,W).", ["h(2)"]),
+            "interval": (f"h(W) :- N = {unknown}, r(N+5..N+6,W).", ["h(2)"]),
+            "nested term": (
+                f"s((9,1),2). h(W) :- N = {unknown}, s((N*N,1),W).",
+                ["h(2)"],
+            ),
+            "two aggregates for a variable": (
+                f"h(W) :- N = {count}, W = N+1, not d(N..N+1), "
+                "N = #count{ Z : e(W,Z) }.",
+                ["h(4)"],
+            ),
+            "aggregate that needs the other": (
+                "h(W) :- W = 0..2, V = #count{ Z : d(Z), not W..W+1 < Z }, "
+                "#count{ Z : d(Z), not not W*W < -V } = W.",
+                ["h(0)"],
+            ),
+            "literals that are not needed": (
+                f"h(W) :- d(U), N = {unknown}, r(N*N,W), W+U = 3, U < 2, "
+                f"M = {count}, V = M+W.",
+                ["h(2)"],
+            ),
+            "arithmetic in a bound": (
+                f"h(W) :- W+1 = {count}, Y = #count{{ Z : d(Z), not not Z = W }}, "
+                "X+1 = Y, not d(W+X+1), r(W+Y+6,W).",
+                ["h(2)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(self.get_models(facts + program), expected)
+
     def test_aggregates_are_grounded_once(self):
         """An auxiliary atom replaces an aggregate that binds a negated literal."""
         unknown = "X = #count{ Y : q(Y), not p(f(Y)) }"

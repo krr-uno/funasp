@@ -69,6 +69,16 @@ In a head, a comparison like ``f(X) = 1`` is a test, too. If it stayed in place,
 would become the atom ``Ff(X,1)``, which clingo would choose. In the condition, it
 assigns nothing.
 
+A pool does not change how often a comparison counts: ``{ X != (3;4) : q(X) }`` stands
+for ``#count{ 3,X : X != 3, q(X); 3,X : X != 4, q(X) }``. It becomes
+``{ (X,) = (X,) : AUXi(X) }`` with a rule like ``AUXi(X) :- X != 3, q(X).`` for each
+alternative.
+
+Some negated body literals stay conditional literals like ``#false : r(X+1)``, which
+clingo treats as positive dependencies. This matters if the program has heads like
+``r(X) : q(X)``, since clingo rejects them if ``q`` depends positively on ``r``. In these
+programs, the literals become ``not AUXi(X)`` with the rule ``AUXi(X) :- r(X+1), q(X).``
+
 Variables that the literal itself does not bind, like ``Y`` in
 ``not f(X) < Y``, are bound by adding the positive literals of the surrounding
 condition and body to the auxiliary rule. This preserves the meaning because
@@ -93,7 +103,7 @@ from funasp.ast._rewritings.literals import (
     unnest_functions,
 )
 from funasp.ast._rewritings.negated_literals import negate_as_conditional
-from funasp.ast._rewritings.pools import PoolExpander
+from funasp.ast._rewritings.pools import PoolExpander, is_counted_by_variables
 from funasp.ast._rewritings.shared_variables import share_equations
 from funasp.ast._rewritings.theory_atoms import (
     TheoryAtom,
@@ -240,6 +250,25 @@ def _linear_variables(term: AST) -> set[str]:
     if coefficients is None or len(coefficients[0]) != 1:
         return set()
     return {name for name, value in coefficients[0].items() if value} - {"_"}
+
+
+def _components(left: Any, right: Any) -> list[tuple[Any, Any]]:
+    """
+    Split an equation between tuples into the equations between their components.
+
+    Like clingo, this sees that ``(X,Y+Z) = (2,3)`` binds ``X``.
+    """
+    if (
+        isinstance(left, ast.terms.TermTuple)
+        and isinstance(right, ast.terms.TermTuple)
+        and len(left.pool) == len(right.pool) == 1
+        and isinstance(left.pool[0], ast.terms.ArgumentTuple)
+        and isinstance(right.pool[0], ast.terms.ArgumentTuple)
+        and len(left.pool[0].arguments) == len(right.pool[0].arguments)
+    ):
+        pairs = zip(left.pool[0].arguments, right.pool[0].arguments)
+        return [pair for first, second in pairs for pair in _components(first, second)]
+    return [(left, right)]
 
 
 def is_positive(
@@ -477,8 +506,16 @@ class ConditionLifter:
     def _add_rule(
         self, location: Any, variables: Iterable[str], body: _Body
     ) -> ast.literals.LiteralSymbolic:
+        """Add a rule deriving a fresh auxiliary atom from the body and return the atom."""
+        atom = self._create_atom(location, variables)
+        self._derive(atom, body)
+        return atom
+
+    def _create_atom(
+        self, location: Any, variables: Iterable[str]
+    ) -> ast.literals.LiteralSymbolic:
         """
-        Add a rule deriving a fresh auxiliary atom from the body and return the atom.
+        Return a fresh auxiliary atom over the variables.
 
         The atom also has the parameters of the program part as arguments, so
         that grounding the part again does not redefine it.
@@ -505,7 +542,6 @@ class ConditionLifter:
             ),
         )
         assert isinstance(atom, ast.literals.LiteralSymbolic)
-        self._derive(atom, body)
         return atom
 
     def _derive(self, atom: ast.literals.LiteralSymbolic, body: _Body) -> None:
@@ -614,7 +650,10 @@ class ConditionLifter:
             left: Any = literal.left
             for guard in literal.right:
                 if guard.relation == ast.literals.Relation.Equal:
-                    equations.append((side(left), side(guard.term)))
+                    equations.extend(
+                        (side(first), side(second))
+                        for first, second in _components(left, guard.term)
+                    )
                 left = guard.term
         # An equation like ``X = Y+1`` binds the variables of one side if the ones
         # of the other are bound.
@@ -650,6 +689,19 @@ class ConditionLifter:
                 visit(guard.term)
         return result - {"_"}
 
+    def _bound_by_guards(self, literal: _BodyAtom) -> set[str]:
+        """Return the variables that a body aggregate surely binds, like ``X`` in ``X+1 = #sum{...}``."""
+        if isinstance(literal, ast.body.BodyTheoryAtom):
+            return set()
+        possible = self._guard_variables(literal)
+        return possible.intersection(
+            *(
+                self.bound_variables(guard.term, is_value=True, linear=True)
+                for guard in (literal.left, literal.right)
+                if guard and guard.relation == ast.literals.Relation.Equal
+            )
+        )
+
     def _binding_literals(
         self,
         literal: ast.literals.Literal | _BodyAtom,
@@ -665,7 +717,8 @@ class ConditionLifter:
         auxiliary atom only matters if they hold. Comparisons restrict the auxiliary
         rule further if the selected literals bind their variables.
 
-        If this does not surely bind all variables, all positive literals are
+        If this selection fails, literals that bind the variables step by step are used
+        (see :meth:`_bind_stepwise`). If this does not surely bind all variables, all positive literals are
         returned. For example, clingo binds ``Z`` in ``p(Z+V), V = 2``. Some variables
         may still remain unbound. These are variables assigned by the aggregate that
         the literal is in, as in ``X = #count{ Y : q(Y), not p(Y+1) }, X < 5``.
@@ -678,6 +731,8 @@ class ConditionLifter:
             positive.append(lit)
             sources[id(lit)] = body_literal
         selection = self._select_literals(literal, positive, body, is_exact=True)
+        if selection is None:
+            selection = self._bind_stepwise(literal, positive, body)
         if selection is None:
             selection = self._select_literals(literal, positive, body, is_exact=False)
         assert selection is not None
@@ -694,6 +749,30 @@ class ConditionLifter:
             *atom,
             *map(self._extract, assignments),
         ]
+
+    def _project_unbound(self, literal: ast.literals.Literal) -> ast.literals.Literal:
+        """Replace the arguments of an atom that do not bind their variables by ``_``."""
+        if not isinstance(literal, ast.literals.LiteralSymbolic):
+            return literal
+
+        def project(node: Any) -> Any:
+            if (
+                isinstance(node, ast.terms.TermFunction | ast.terms.TermTuple)
+                and not self._is_intensional(node)
+                and not (isinstance(node, ast.terms.TermFunction) and node.external)
+            ):
+                return node.transform(self.library, project)
+            if isinstance(node, ast.terms.ArgumentTuple):
+                return node.transform(self.library, project)
+            if _variables([node]) <= self.bound_variables(
+                node, is_value=True, linear=True
+            ):
+                return None
+            return ast.terms.TermVariable(
+                self.library, node.location, "_", anonymous=True
+            )
+
+        return literal.transform(self.library, project) or literal
 
     def _join(
         self,
@@ -809,8 +888,11 @@ class ConditionLifter:
             # The other variables are local to the elements.
             needed &= self.global_names
             # An aggregate that gets its own rule binds the variables it assigns.
-            own = assigned_variables(literal) - _variables(literal.elements)
-        assumed = set(own)
+            own = self._bound_by_guards(literal) - _variables(literal.elements)
+        # These variables cannot bind the ones in its elements.
+        if is_exact:
+            needed -= own
+        assumed = set[str]() if is_exact else set(own)
         if not is_exact:
             needed |= _variables(positive)
             assumed = assumed.union(*map(assigned_variables, body))
@@ -828,7 +910,7 @@ class ConditionLifter:
                 is_exact=is_exact,
             )
             # Atoms like ``p(X*Y)`` do not bind their variables.
-            unbound = _variables([*relevant, *equations]) - bound - needed
+            unbound = _variables([*relevant, *equations]) - bound - needed - own
             if unbound:
                 needed |= unbound
                 continue
@@ -852,7 +934,7 @@ class ConditionLifter:
             needed |= _variables(new_equations)
             needed |= _variables(lit for lit, _ in new_aggregates) & self.global_names
         literals = [*relevant, *equations]
-        bound = self._closure(literals, own, is_exact=is_exact)
+        bound = self._closure(literals, set() if is_exact else own, is_exact=is_exact)
         assignments: list[_Aggregate] = []
         for _ in range(len(selected)):
             for aggregate, names in selected:
@@ -867,7 +949,73 @@ class ConditionLifter:
             *(lit for lit in comparisons if _variables([lit])),
             *(lit for lit in functions if lit in equations),
         ]
-        return [lit for lit in chosen if _variables([lit]) <= bound], assignments
+        return [lit for lit in chosen if _variables([lit]) <= bound | own], assignments
+
+    def _bind_stepwise(
+        self,
+        literal: ast.literals.Literal | _BodyAtom,
+        positive: Sequence[ast.literals.Literal],
+        body: _Body,
+    ) -> tuple[list[ast.literals.Literal], list[_Aggregate]] | None:
+        """
+        Select literals and aggregates in an order in which each one can be evaluated.
+
+        Unlike :meth:`_select_literals`, this also succeeds if some of the literals that
+        may bind a variable need another variable that is not available. Atoms like
+        ``r(N*N,X)`` bind ``X`` but not ``N``, so that ``r(_,X)`` is used, which holds in
+        more cases. The result is ``None`` if some variable may remain unbound.
+        """
+        needed = _variables([literal])
+        # The variables that the literal binds itself.
+        own: set[str] = set()
+        if isinstance(literal, _BodyAtom):
+            own = self._bound_by_guards(literal) - _variables(literal.elements)
+            needed = needed & self.global_names - own
+
+        def evaluate(
+            literals: Sequence[ast.literals.Literal], aggregates: Sequence[_Aggregate]
+        ) -> tuple[set[str], list[_Aggregate]]:
+            """Return the bound variables and the aggregates that can be evaluated."""
+            bound = self._closure(literals, set())
+            ordered: list[_Aggregate] = []
+            for _ in aggregates:
+                for aggregate in aggregates:
+                    variables = _variables(aggregate.elements) & self.global_names
+                    if aggregate not in ordered and variables <= bound:
+                        ordered.append(aggregate)
+                        names = self._bound_by_guards(aggregate)
+                        bound = self._closure(literals, bound | names)
+            return bound, ordered
+
+        literals = [
+            *map(self._project_unbound, positive),
+            *self.equations,
+            *self.local_equations,
+        ]
+        aggregates: list[_Aggregate] = [
+            lit
+            for lit in body
+            if isinstance(lit, _Aggregate)
+            and id(lit) not in self.extracting
+            and self._bound_by_guards(lit)
+        ]
+        bound, aggregates = evaluate(literals, aggregates)
+        if not needed <= bound:
+            return None
+        literals = [lit for lit in literals if _variables([lit]) <= bound | own]
+        # Leave out what is not needed, first of all aggregates and functions.
+        for aggregate in reversed(aggregates):
+            others = [lit for lit in aggregates if lit is not aggregate]
+            if needed <= evaluate(literals, others)[0]:
+                aggregates = others
+        for lit in reversed(literals):
+            rest = [other for other in literals if other is not lit]
+            bound, ordered = evaluate(rest, aggregates)
+            if needed | (_variables(rest) - own) <= bound and len(ordered) == len(
+                aggregates
+            ):
+                literals = rest
+        return literals, evaluate(literals, aggregates)[1]
 
     def _may_bind(
         self, literal: ast.literals.Literal, variables: set[str], *, is_exact: bool
@@ -891,7 +1039,7 @@ class ConditionLifter:
         if key not in self.extracted:
             self.extracting.add(key)
             variables = _variables([aggregate]) & self.global_names
-            assigned = assigned_variables(aggregate) - _variables(aggregate.elements)
+            assigned = self._bound_by_guards(aggregate) - _variables(aggregate.elements)
             binding: list[ast.body.BodyLiteral] = []
             # The atom replaces the aggregate everywhere, not only in the element.
             local, self.local_equations = self.local_equations, []
@@ -1107,11 +1255,19 @@ class ConditionLifter:
         return atom.update(self.library, sign=literal.sign)
 
     def _lift(
-        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+        self,
+        literal: ast.literals.Literal,
+        condition: _Condition,
+        body: _Body,
+        local: Iterable[str] = (),
     ) -> ast.literals.Literal:
-        """Replace a literal by an auxiliary atom with the same negation."""
+        """
+        Replace a literal by an auxiliary atom with the same negation.
+
+        The ``local`` variables only occur in the literal.
+        """
         positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
-        variables = _variables([literal])
+        variables = _variables([literal]).difference(local)
         rule_body: list[ast.body.BodyLiteral] = [
             ast.body.BodySimpleLiteral(self.library, positive)
         ]
@@ -1206,22 +1362,64 @@ class ConditionLifter:
                 self.library, literal.location, ast.literals.Sign.NoSign, True
             )
         else:
-            variables = ast.terms.TermTuple(
-                self.library,
-                literal.location,
-                [
-                    ast.terms.ArgumentTuple(
-                        self.library,
-                        [
-                            ast.terms.TermVariable(self.library, literal.location, name)
-                            for name in sorted(_variables([literal]))
-                        ],
-                    )
-                ],
-            )
-            main = make_equation(self.library, literal.location, variables, variables)
+            main = self._count_variables(literal)
         return element.update(
             self.library, literal=main, condition=[*element.condition, literal]
+        )
+
+    def _count_variables(
+        self, literal: ast.literals.Literal
+    ) -> ast.literals.LiteralComparison:
+        """Return the literal ``(X,) = (X,)``, which is true and has the same variables."""
+        arguments = [
+            ast.terms.TermVariable(self.library, literal.location, name)
+            for name in sorted(_variables([literal]))
+        ]
+        variables = ast.terms.TermTuple(
+            self.library,
+            literal.location,
+            [ast.terms.ArgumentTuple(self.library, arguments)],
+        )
+        return make_equation(self.library, literal.location, variables, variables)
+
+    def _combine_alternatives(
+        self, element: ast.aggregates.SetAggregateElement, body: _Body
+    ) -> ast.aggregates.SetAggregateElement:
+        """
+        Replace the pools in an element that is counted by its variables.
+
+        This turns ``X != (3;4) : q(X)`` into ``(X,) = (X,) : AUXi(X)`` with one rule for
+        ``AUXi(X)`` per alternative. The atom also has the variables that the element
+        shares with the rest of the statement.
+        """
+        alternatives = PoolExpander(self.library).alternatives(element)
+        if len(alternatives) == 1:
+            return element
+        literal: Any = element.literal
+        negated = [
+            lit for lit in element.condition if lit.sign != ast.literals.Sign.NoSign
+        ]
+        # As in clingo, negated literals of a condition have no local variables.
+        variables = _variables([literal, *negated]) | (
+            _variables([element]) & self.global_names
+        )
+        atom = self._create_atom(literal.location, variables)
+        for alternative in alternatives:
+            literals = [*alternative.condition, alternative.literal]
+            positive = [lit for lit in literals if lit.sign == ast.literals.Sign.NoSign]
+            rule_body: list[ast.body.BodyLiteral] = []
+            for lit in literals:
+                simple = ast.body.BodySimpleLiteral(self.library, lit)
+                rule_body.append(negate_as_conditional(self.library, simple) or simple)
+            if not variables <= self._closure(positive, set()):
+                rule_body.extend(
+                    lit
+                    for lit in self._binding_literals(atom, positive, body)
+                    if lit not in rule_body
+                )
+            self._derive(atom, rule_body)
+        return element.update(
+            self.library, literal=self._count_variables(literal), condition=[atom]
         )
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
@@ -1240,7 +1438,7 @@ class ConditionLifter:
             lifted = self._rewrite_main(node.literal, [], body)
             return node.update(self.library, literal=lifted) if lifted else node
         if isinstance(node, ast.body.BodyConditionalLiteral):
-            return self._rewrite_element(node, body)
+            return self._negate(node, body) or self._rewrite_element(node, body)
         if isinstance(node, ast.head.HeadDisjunction):
             return self._rewrite_disjunction(node, body)
         if isinstance(
@@ -1261,6 +1459,34 @@ class ConditionLifter:
             if any(new is not old for new, old in zip(elements, node.elements)):
                 return node.update(self.library, elements=elements)
         return node
+
+    def _negate(
+        self, node: ast.body.BodyConditionalLiteral, body: _Body
+    ) -> ast.body.BodySimpleLiteral | None:
+        """
+        Turn ``#false : r(X+1)`` into ``not AUXi(X)`` if positive dependencies matter.
+
+        Literals like ``#false : r(X)`` become ``not r(X)`` at the end of the rewriting.
+        """
+        if (
+            not self.context.has_conditional_heads
+            or not isinstance(node.literal, ast.literals.LiteralBoolean)
+            or node.literal.value
+            or len(node.condition) != 1
+            or node.condition[0].sign != ast.literals.Sign.NoSign
+        ):
+            return None
+        literal = node.condition[0]
+        local = _variables([literal]) - self.global_names
+        if (
+            not local
+            and not self._has_function(literal)
+            and not _has_partial_arithmetic(literal)
+        ):
+            return None
+        negated = literal.update(self.library, sign=ast.literals.Sign.Single)
+        lifted = self._lift(negated, [], body, local)
+        return ast.body.BodySimpleLiteral(self.library, lifted)
 
     def _rewrite_disjunction(
         self, node: ast.head.HeadDisjunction, body: _Body
@@ -1346,6 +1572,8 @@ class ConditionLifter:
         The main literals of head aggregates and the comparisons that set
         aggregates and choices range over are rewritten as well.
         """
+        if is_counted_by_variables(element):
+            element = self._combine_alternatives(element, body)
         if isinstance(
             element, ast.aggregates.SetAggregateElement | ast.head.HeadAggregateElement
         ):
