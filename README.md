@@ -109,6 +109,13 @@ case in the conditions of aggregates, choices and conditional literals:
 n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a father too
 ```
 
+In a body, a variable that only occurs in a negated literal is local to it. Clingo
+rejects such variables as unsafe:
+
+```prolog
+free(X) :- room(X), not booked(X,Y).                    % there is no Y with booked(X,Y)
+```
+
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
 a number. Clingo ignores such an `X` instead.
 
@@ -118,6 +125,25 @@ operation in its main literal is undefined:
 ```prolog
 ok :- rich(father(X)) : person(X).                      % false if some X has no father
 ok :- small(X+1) : value(X).                            % false if some X is not a number
+```
+
+### Comparisons in rule heads
+
+A comparison like `f(t) = 1` in a head is a test and never assigns a value, unlike
+`f(t) := 1`. As the whole head, it is a constraint that is only imposed if its functions
+are defined. This also holds for other relations, with or without `not` or `not not`:
+
+```prolog
+color(a) = red.                                         % color(a) is red or undefined
+not not color(a) = _.                                   % color(a) must be defined
+```
+
+To require that `color(a)` is defined and `red`, write `:- not color(a) = red.`
+
+In a choice or an aggregate, comparisons with undefined functions are false:
+
+```prolog
+{ color(X) = red : country(X) } = 2.                    % exactly two countries are red
 ```
 
 ### Showing functions
