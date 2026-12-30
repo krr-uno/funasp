@@ -127,6 +127,29 @@ def is_function(
     )
 
 
+def positive_atom(atom: ast.terms.Term) -> ast.terms.Term:
+    """Return an atom without its classical negation, which is a unary minus in the AST."""
+    if (
+        isinstance(atom, ast.terms.TermUnaryOperation)
+        and atom.operator_type == ast.terms.UnaryOperator.Minus
+    ):
+        return atom.right
+    return atom
+
+
+def is_test_for_value(literal: ast.literals.Literal) -> bool:
+    """Return whether a literal has the form ``t = _`` or ``_ = t``."""
+    return (
+        isinstance(literal, ast.literals.LiteralComparison)
+        and len(literal.right) == 1
+        and literal.right[0].relation == ast.literals.Relation.Equal
+        and any(
+            isinstance(term, ast.terms.TermVariable) and term.anonymous
+            for term in (literal.left, literal.right[0].term)
+        )
+    )
+
+
 def function_arguments(
     node: FunctionLikeAST,
 ) -> tuple[str, Sequence[ast.terms.TermOrProjection] | Sequence[Symbol]]:

@@ -27,22 +27,10 @@ from funasp.util.ast import (
     FreshVariableGenerator,
     RewritingException,
     SemanticError,
+    is_test_for_value,
     make_equation,
 )
 from funasp.util.iterables import map_none
-
-
-def _is_test_for_value(literal: ast.literals.Literal) -> bool:
-    """Return whether a literal has the form ``t = _`` or ``_ = t``."""
-    return (
-        isinstance(literal, ast.literals.LiteralComparison)
-        and len(literal.right) == 1
-        and literal.right[0].relation == ast.literals.Relation.Equal
-        and any(
-            isinstance(term, ast.terms.TermVariable) and term.anonymous
-            for term in (literal.left, literal.right[0].term)
-        )
-    )
 
 
 class StatementUnnestTransformer:
@@ -161,7 +149,7 @@ class StatementUnnestTransformer:
             self.intensional_functions,
             var_gen,
             unnest_left_guard_equality=node.literal.sign != ast.literals.Sign.Single
-            and not _is_test_for_value(node.literal),
+            and not is_test_for_value(node.literal),
         )
         if literal is None and not is_new_condition:
             return None
@@ -441,8 +429,8 @@ class StatementUnnestTransformer:
         self, node: ast.statements.StatementProject, var_gen: FreshVariableGenerator
     ) -> ast.statements.StatementProject:
         """Rewrite the atom and body of a ``#project`` directive."""
-        unnest = self.head_literal_transformer.unnest
-        return self._rewrite_directive(node, var_gen, {"atom": unnest(node.atom)})
+        atom = self.head_literal_transformer.unnest_atom(node.atom)
+        return self._rewrite_directive(node, var_gen, {"atom": atom})
 
     @_rewrite.register
     def _(
@@ -450,7 +438,9 @@ class StatementUnnestTransformer:
     ) -> ast.statements.StatementExternal:
         """Rewrite the atom, body and truth value of an ``#external`` directive."""
         unnest = self.head_literal_transformer.unnest
-        terms = {"atom": unnest(node.atom)}
+        terms: dict[str, Any] = {
+            "atom": self.head_literal_transformer.unnest_atom(node.atom)
+        }
         if node.external_type is not None:
             terms["external_type"] = unnest(node.external_type, outer=False)
         return self._rewrite_directive(node, var_gen, terms)
@@ -461,8 +451,8 @@ class StatementUnnestTransformer:
     ) -> ast.statements.StatementHeuristic:
         """Rewrite the atom, body and modifiers of a ``#heuristic`` directive."""
         unnest = self.head_literal_transformer.unnest
-        terms = {
-            "atom": unnest(node.atom),
+        terms: dict[str, Any] = {
+            "atom": self.head_literal_transformer.unnest_atom(node.atom),
             "weight": unnest(node.weight, outer=False),
             "modifier": unnest(node.modifier, outer=False),
         }

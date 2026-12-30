@@ -34,6 +34,9 @@ from typing import Any, Iterable, Sequence
 #: The arities of the functions that programs may assign.
 FUNCTIONS = {"f": 1, "g": 0, "h": 2}
 
+#: The predicates in heads and bodies. The one of ``-f(X)`` is not the function.
+PREDICATES = ("p", "p", "q", "q", "-f")
+
 OPERATORS = ("..", "+")
 
 
@@ -251,7 +254,7 @@ class Generator:
         """Generate an atom, a comparison or a test whether a function is defined."""
         number = self.random.random()
         if number < 0.5:
-            name = self.random.choice("pq")
+            name = self.random.choice(PREDICATES)
             return Literal(self.sign(), Term(name, (self.terms(variables, 2, 1),)))
         if number < 0.6:
             function = Term("f", (self.terms(variables, 2, 1),))
@@ -345,7 +348,7 @@ class Generator:
         if kind == "constraint":
             return Head(kind)
         if kind == "atom":
-            name = self.random.choice("pq")
+            name = self.random.choice(PREDICATES)
             return Head(kind, Term(name, (self.terms(variables, 2, 1),)))
         name = self.random.choice("ffgh")
         arguments = tuple(

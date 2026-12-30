@@ -162,6 +162,85 @@ class TestEndToEnd(unittest.TestCase):
                     self.get_models("#show ok/0. " + program), expected
                 )
 
+    def assert_models(self, cases: dict[str, list[str]]):
+        """Check the answer sets of several programs."""
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(self.get_models(program), expected)
+
+    def test_predicates_named_like_functions(self):
+        """The predicate of an atom like ``-f(X)`` or ``f(X)`` is not a function."""
+        self.assert_models(
+            {
+                "f := 1. -f.": ["-f\nf=1"],
+                "f := 1. -f | a.": ["-f\nf=1", "a\nf=1"],
+                "f(1) := 1. -f(1..2). r(X) :- X = 1..3, not -f(X). #show r/1.": [
+                    "r(3)"
+                ],
+                "f(1) := 2. -f(2). r :- -f(f(1)). #show r/0.": ["r"],
+                "f(1) := 1. { -f(X) : X = 1..2 } = 1. #show -f/1.": ["-f(1)", "-f(2)"],
+                "f(1) := 1. #external -f(1). r :- not -f(1). #show r/0.": ["r"],
+                "f(1) := 1. -f(1). #project -f(1). #show r/0.": [""],
+                # In a comparison, ``-f`` is arithmetic.
+                "f := 1. r :- -f = -1. #show r/0.": ["r"],
+                # The auxiliary atoms for the arguments of g do not depend on the function.
+                "f(1). f(2) := 3. g(X) := 1 :- f(X). g(X) := 2 :- f(X).": [],
+                "-f(1). f(2) := 3. g(X) := 1..2 :- -f(X).": [],
+            }
+        )
+
+    def test_functions_bind_variables(self):
+        """Values of functions bind variables of the generated rules."""
+        facts = (
+            "q(1..2). p(2). f(1) := 5. f(2) := 6. #show s/1. #show ok/0. #show g\\1. "
+        )
+        self.assert_models(
+            {
+                "f(1) := 2. h(3) := 4. g(X) := 1 :- f(X) = Y, h(X+Y) = Z. #show g\\1.": [
+                    "g(1)=1"
+                ],
+                "f(1) := 2. h(3) := 4. g(X) := 1..2 :- f(X) = Y, h(X+Y) = Z.": [],
+                "f(1) := 2. { g(X,Z) := 1 : Z = Y } :- f(X) = Y. #show g\\2.": [
+                    "",
+                    "g(1,2)=1",
+                ],
+                "g(1) := 2. p(1). { f(X) := g(Y) : p(X), Y > 0 }. #show f\\1.": [
+                    "",
+                    "f(1)=2",
+                ],
+                "p(1). f(1) := 2. g(Y) := f(Y) :- p(_), Y = _. #show g\\1.": ["g(1)=2"],
+                "p(1). f(1) := 2. g(X) := 1 :- p(_), f(X) = Y, Y = _, X < Y. #show g\\1.": [
+                    "g(1)=1"
+                ],
+                facts + "not s(f(X)) :- 0 = #count{ Y : q(Y), not p(X+Y) }.": [""],
+                facts
+                + "#heuristic f(X) : 0 = #count{ Y : q(Y), not p(X+1) }. [f(X),true]": [
+                    ""
+                ],
+                facts + "s(N) :- N = #count{ f(X) : not p(X+1) }.": ["s(1)"],
+                facts + "s(N) :- N = #count{ f(X) : not p(X..2) }.": ["s(1)"],
+                facts + "s(N) :- N = { q(f(X)-4) : not p(X+1) }.": ["s(1)"],
+                facts + "{ s(f(X)) : not p(X+1) }.": ["", "s(6)"],
+                facts + "1 = #count{ f(X) : s(f(X)) : not p(X+1) }.": ["s(6)"],
+                facts + "{ g(X) := f(X) : not p(X+1) }.": ["", "g(2)=6"],
+                facts + "ok :- f(X) = 6 : not p(X+1).": ["ok"],
+                facts + "ok :- f(X) = 5 : not p(X+1).": [""],
+                # The aggregate gets a rule, which must not depend on f(X).
+                "d(1..2). c(X) :- X+1 = #count{ Z : d(Z) }; f(X) = 1 : not p(X+2..3). "
+                "p(1). f(5) := 1. #show c/1.": ["c(1)"],
+            }
+        )
+
+    def test_functions_in_theory_elements(self):
+        """Functions in the terms of theory elements bind variables of conditions."""
+        self.assert_models(
+            {
+                "#theory t { a { + : 1, binary, left }; &s/0 : a, any }. "
+                "p(2). f(1) := 5. f(2) := 6. &s { f(X)+1 : not p(X..2) }. "
+                "#show ok/0.": [""],
+            }
+        )
+
     def test_empty_some(self):
         """A function assigned by an empty ``#some`` is undefined."""
         cases = {
