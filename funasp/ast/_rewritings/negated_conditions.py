@@ -232,6 +232,20 @@ def _partial_terms(
     return result, ranges
 
 
+def _outer_terms(literal: _BodyAtom) -> dict[str, Any]:
+    """
+    Return the terms outside of the elements of an aggregate by their attributes.
+
+    These are its bounds or, for a theory atom, its name with the arguments. The guard
+    of a theory atom has a term of the theory.
+    """
+    names = (
+        ("name",) if isinstance(literal, ast.body.BodyTheoryAtom) else ("left", "right")
+    )
+    terms = {name: getattr(literal, name) for name in names}
+    return {name: term for name, term in terms.items() if term is not None}
+
+
 def _is_negated_with_several_values(literal: ast.literals.Literal) -> bool:
     """Return whether a literal is a negated one with an interval or a pool."""
     return literal.sign == ast.literals.Sign.Single and has_several_values(literal)
@@ -566,22 +580,22 @@ class ConditionLifter:
 
         These are bounds with functions and, for a single negation, with arithmetic
         that may be undefined, intervals or pools. This includes theory atoms with
-        functions or arithmetic that are evaluated in the body.
+        functions or arithmetic that are evaluated in the body, and their arguments.
         """
         if (
             not isinstance(literal, _BodyAtom)
             or literal.sign == ast.literals.Sign.NoSign
         ):
             return False
-        if isinstance(literal, ast.body.BodyTheoryAtom):
-            unnester = TheoryAtomUnnester(self.context, FreshVariableGenerator())
-            return bool(unnester.body_equations(literal))
-        guards = [guard for guard in (literal.left, literal.right) if guard]
+        guards = _outer_terms(literal).values()
         if literal.sign == ast.literals.Sign.Single and any(
             _has_partial_arithmetic(guard) or has_several_values(guard)
             for guard in guards
         ):
             return True
+        if isinstance(literal, ast.body.BodyTheoryAtom):
+            unnester = TheoryAtomUnnester(self.context, FreshVariableGenerator())
+            return bool(unnester.body_equations(literal))
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.library, self.context.intensional_functions, FreshVariableGenerator()
         )
@@ -599,18 +613,18 @@ class ConditionLifter:
         variables = _variables([literal]) & self.global_names
         binding = self._binding_literals(literal, [], body) if variables else []
         rule_body: list[ast.body.BodyLiteral] = []
-        if isinstance(positive, ast.body.BodyTheoryAtom):
-            rule_body.append(positive)
-        else:
-            for entry in PoolExpander(self.library).expand_guards(positive):
-                if literal.sign == ast.literals.Sign.Single and any(
-                    has_several_values(guard)
-                    for guard in (entry.left, entry.right)
-                    if guard is not None
-                ):
-                    rule_body.extend(self._for_all_values(entry, variables, binding))
-                else:
-                    rule_body.append(entry)
+        expander = PoolExpander(self.library)
+        for entry in (
+            expander.expand_arguments(positive)
+            if isinstance(positive, ast.body.BodyTheoryAtom)
+            else expander.expand_guards(positive)
+        ):
+            if literal.sign == ast.literals.Sign.Single and any(
+                map(has_several_values, _outer_terms(entry).values())
+            ):
+                rule_body.extend(self._for_all_values(entry, variables, binding))
+            else:
+                rule_body.append(entry)
         rule_body.extend(binding)
         atom = self._add_rule(literal.location, variables, rule_body)
         return ast.body.BodySimpleLiteral(
@@ -947,7 +961,7 @@ class ConditionLifter:
 
     def _for_all_values(
         self,
-        literal: ast.body.BodySimpleLiteral | _Aggregate,
+        literal: ast.body.BodySimpleLiteral | _BodyAtom,
         variables: set[str],
         binding: _Body,
     ) -> list[ast.body.BodyLiteral]:
@@ -957,7 +971,8 @@ class ConditionLifter:
         For ``p(1..X)`` these are ``_ = (1..X,)`` and ``p(Y) : Y = 1..X``. Clingo reports
         anonymous variables as unsafe in the latter. Hence, for ``p(_,1..X)`` it is
         ``AUXi(Y) : Y = 1..X`` with the rule ``AUXi(Y) :- p(_,Y), Y = 1..X.`` The same
-        applies to aggregates, of which only the bounds are considered. The binding
+        applies to aggregates and theory atoms, of which only the bounds and arguments
+        are considered. The binding
         literals are added to that rule. The given variables are the global ones. For
         others, like ``X`` in ``p(X,1..2)``, the rule is used as well, so that the literal
         holds if there is such an ``X`` for each value.
@@ -967,7 +982,7 @@ class ConditionLifter:
         a value.
         """
         fresh = FreshVariableGenerator(_variables([literal, *binding]))
-        holds: ast.body.BodySimpleLiteral | _Aggregate
+        holds: ast.body.BodySimpleLiteral | _BodyAtom
         condition: list[ast.literals.LiteralComparison] = []
         location: Any
         if isinstance(literal, ast.body.BodySimpleLiteral):
@@ -977,12 +992,9 @@ class ConditionLifter:
         else:
             location = literal.location
             guards: dict[str, Any] = {}
-            for side in ("left", "right"):
-                if (guard := getattr(literal, side)) is not None:
-                    guards[side], equations = _replace_intervals(
-                        self.library, guard, fresh
-                    )
-                    condition.extend(equations)
+            for name, guard in _outer_terms(literal).items():
+                guards[name], equations = _replace_intervals(self.library, guard, fresh)
+                condition.extend(equations)
             holds = literal.update(self.library, **guards)
         names = {name for lit in condition for name in _variables([lit.left])}
         known = variables | names
@@ -990,7 +1002,7 @@ class ConditionLifter:
         terms: list[Any] = (
             [holds.literal]
             if isinstance(holds, ast.body.BodySimpleLiteral)
-            else [guard for guard in (holds.left, holds.right) if guard is not None]
+            else list(_outer_terms(holds).values())
         )
         is_nested = any(map(has_several_values, terms))
         if (

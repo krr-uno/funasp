@@ -11,12 +11,14 @@ The equation for the value goes to the scope of the function:
 
 - In an element with a condition, it is added to the condition. The element is
   left out where the function is undefined, as in an aggregate.
-- In an element without a condition or in the guard, it is added to the body.
+- In an element without a condition, in the guard or in the arguments of the atom,
+  like ``&p(f) { a }``, it is added to the body.
   The atom is then read like a comparison, which is false over an undefined
   function. (Such elements are not given a condition because several constraints
   of clingcon do not support conditions that depend on the solution.)
 - Directives like ``&minimize`` cannot depend on a body, so the equation is
-  always added to the condition, as in ``#minimize``.
+  always added to the condition, as in ``#minimize``. Functions in their guards and
+  arguments are rejected.
 
 Arithmetic in the arguments of a term, as in ``&sum { x(X+1) } <= 3``, is undefined
 if ``X`` is not a number, for which clingcon reports an error. Hence, each outermost
@@ -237,7 +239,9 @@ class TheoryAtomUnnester:
         terms = map_none(
             lambda term: (
                 None
-                if signature == ("show", 0) and _is_shown_signature(term)
+                if is_clingcon
+                and signature == ("show", 0)
+                and _is_shown_signature(term)
                 else self._unnest_term(term, transformer, is_clingcon)
             ),
             element.tuple,
@@ -281,10 +285,23 @@ class TheoryAtomUnnester:
             right = self._unnest_term(atom.right, outer, self._is_clingcon(signature))
             if right is not None:
                 update["right"] = right
-        return (
-            atom.update(self.library, **update) if update else None,
-            outer.pop_all_unnested_functions(),
-        )
+        # The name of the atom itself is not a function.
+        name = outer.unnest(atom.name, outer=True)
+        if name is not None:
+            update["name"] = name
+        equations = outer.pop_all_unnested_functions()
+        if equations and signature in self.context.theory_directives:
+            raise RewritingException(
+                [
+                    SemanticError(
+                        equation.location,
+                        "intensional functions are not allowed in the guard or the "
+                        f"arguments of a theory directive: '{equation.left}'",
+                    )
+                    for equation in equations
+                ]
+            )
+        return atom.update(self.library, **update) if update else None, equations
 
     def body_equations(self, atom: TheoryAtom) -> _Comparisons:
         """Return the equations that rewriting the atom adds to the body."""

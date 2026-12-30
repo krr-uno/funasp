@@ -23,6 +23,7 @@ from clingo_funasp import ast
 from clingo_funasp.core import Library
 
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.theory_atoms import theory_atom_signature
 
 _Pooled = ast.terms.TermFunction | ast.terms.TermTuple | ast.terms.TermAbsolute
 
@@ -33,7 +34,8 @@ _Aggregate = (
     | ast.head.HeadSetAggregate
 )
 
-#: The terms in theory atoms have no pools, but the conditions of their elements do.
+#: The terms in the elements and the guard of a theory atom have no pools, but its
+#: arguments and the conditions of its elements do.
 _TheoryAtom = ast.body.BodyTheoryAtom | ast.head.HeadTheoryAtom
 
 #: The attributes of a directive in which a pool stands for several directives.
@@ -96,6 +98,12 @@ class PoolExpander:
             for left, right in product(lefts, rights)
         ]
 
+    def expand_arguments(self, node: Any) -> list[Any]:
+        """Return a copy of a theory atom for each combination of its arguments."""
+        # Report a pool for the name itself, as in ``&p(1;2)``.
+        theory_atom_signature(node)
+        return [node.update(self.library, name=name) for name in self.expand(node.name)]
+
     def expand_element(self, element: Any) -> list[Any]:
         """Expand an element or conditional literal, except for negated conditions."""
         conditions = [
@@ -143,7 +151,10 @@ class PoolExpander:
             )
             return [node] if is_kept else self.expand(node)
         if isinstance(node, _TheoryAtom):
-            return [self.expand_elements(node)]
+            node = self.expand_elements(node)
+            if getattr(node, "sign", None) == ast.literals.Sign.Single:
+                return [node]
+            return self.expand_arguments(node)
         if isinstance(node, ast.head.HeadDisjunction):
             return self.expand_disjunction(node)
         assert isinstance(node, _Aggregate)
