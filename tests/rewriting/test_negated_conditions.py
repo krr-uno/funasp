@@ -156,7 +156,7 @@ class TestNegatedConditions(unittest.TestCase):
                 """
                 Fk(FUN,FUN3) :- Ff(X,FUN); Fg(FUN,FUN3); 0 = #count { Y: q(Y), not AUX1(X) }.
                 MDF_k(FUN) :- MDF_g(FUN); Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }.
-                AUX1(X) :- p(1*X+1); Ff(X,*); Ff(X,*).
+                AUX1(X) :- p(1*X+1); Ff(X,*).
                 """,
                 ["k(5)=1"],
             ),
@@ -182,7 +182,7 @@ class TestNegatedConditions(unittest.TestCase):
                 #count { 0,s(2): s(2) }.
                 :~ s(2); Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }. [FUN]
                 AUX1(X) :- p(1*X+1); Ff(X,*).
-                :~ #false: s(2). [6]
+                :~ not s(2). [6]
                 """,
                 ["", "s(2)"],
             ),
@@ -390,7 +390,7 @@ class TestNegatedConditions(unittest.TestCase):
             """
             Ff(1,2).
             MDF_f(1).
-            s(Y) :- r(Y); #false: t(Y); 1 <= #count { X: q(X), not AUX1(X,Y) }.
+            s(Y) :- r(Y); not t(Y); 1 <= #count { X: q(X), not AUX1(X,Y) }.
             AUX1(X,Y) :- q(X); r(Y); Ff(X,FUN); FUN<Y.
             """,
         )

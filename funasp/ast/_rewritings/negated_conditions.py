@@ -89,10 +89,12 @@ from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
+    is_intensional_term,
     unnest_functions,
 )
 from funasp.ast._rewritings.negated_literals import negate_as_conditional
 from funasp.ast._rewritings.pools import PoolExpander
+from funasp.ast._rewritings.shared_variables import share_equations
 from funasp.ast._rewritings.theory_atoms import (
     TheoryAtom,
     TheoryAtomUnnester,
@@ -332,15 +334,7 @@ class ConditionLifter:
 
     def _is_intensional(self, node: AST) -> bool:
         """Return whether the node is a term over an intensional function."""
-        return isinstance(
-            node, ast.terms.TermFunction | ast.terms.TermSymbolic
-        ) and UnnestFunctionsInLiteralsTransformer(
-            self.library,
-            self.context.intensional_functions,
-            FreshVariableGenerator(),
-        )._is_intensional_term(
-            node
-        )
+        return is_intensional_term(node, self.context.intensional_functions)
 
     def _has_nested_function(self, literal: ast.literals.Literal) -> bool:
         """Return whether a literal has a function that must be unnested."""
@@ -478,7 +472,7 @@ class ConditionLifter:
                 for guard in (literal.left, literal.right):
                     if guard is not None:
                         transformer.unnest(guard, outer=False)
-        return transformer.pop_all_unnested_functions()
+        return share_equations(self.library, transformer.pop_all_unnested_functions())
 
     def _add_rule(
         self, location: Any, variables: Iterable[str], body: _Body

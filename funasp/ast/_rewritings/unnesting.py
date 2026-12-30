@@ -103,8 +103,8 @@ class StatementUnnestTransformer:
         self,
         node: ast.body.BodySimpleLiteral,
         var_gen: FreshVariableGenerator,
-    ) -> ast.body.BodySimpleLiteral | ast.body.BodyConditionalLiteral | None:
-        """Rewrite a simple body literal, turning negated rewrites into conditional literals."""
+    ) -> ast.body.BodySimpleLiteral | None:
+        """Rewrite a simple body literal, leaving equations for the body."""
         literal = self.body_literal_transformer.unnest(node.literal)
         return None if literal is None else node.update(self.lib, literal=literal)
 
@@ -226,9 +226,7 @@ class StatementUnnestTransformer:
         update: dict[str, Any] = {}
         if tuple_ := map_none(lambda t: transformer.unnest(t, outer=False), node.tuple):
             update["tuple"] = tuple_
-        if condition := map_none(
-            lambda c: transformer.unnest(c, outer=False), node.condition
-        ):
+        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
             update["condition"] = condition
 
         if isinstance(node, ast.head.HeadAggregateElement):
@@ -262,9 +260,7 @@ class StatementUnnestTransformer:
         literal = transformer.unnest(node.literal)
         if literal is not None:
             update["literal"] = literal
-        if condition := map_none(
-            lambda c: transformer.unnest(c, outer=False), node.condition
-        ):
+        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)
@@ -290,9 +286,7 @@ class StatementUnnestTransformer:
         tuple = transformer.unnest(node.tuple)
         if tuple is not None:
             update["tuple"] = tuple
-        if condition := map_none(
-            lambda c: transformer.unnest(c, outer=False), node.condition
-        ):
+        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)

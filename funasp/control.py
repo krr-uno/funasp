@@ -57,7 +57,7 @@ class Control:
         self.prefix = prefix
         self._show_assignments = show_assignments
         self._is_complete = is_complete
-        self._rewritten_program: Optional[str] = None
+        self._rewritten_programs: list[str] = []
         self._functions: set[SymbolSignature] = set()
         self._dependents: dict[SymbolSignature, set[Dependent]] = {}
         self._integer_functions: set[SymbolSignature] = set()
@@ -108,8 +108,8 @@ class Control:
             for statement in wrapper.rewritten:
                 program.add(statement)
         self.clingo_control.join(program)
-        self._rewritten_program = "\n".join(
-            str(s) for wrapper in rewritten for s in wrapper.rewritten
+        self._rewritten_programs.append(
+            "\n".join(str(s) for wrapper in rewritten for s in wrapper.rewritten)
         )
         self._functions = rewrite_ctx.intensional_functions
         self._dependents = rewrite_ctx.dependents
@@ -235,7 +235,9 @@ class Control:
 
     def get_rewritten_program(self) -> str:
         """
-        Get the rewritten ASP program as a string.
+        Get the rewritten ASP program of all parse calls as a string.
+
+        The program of each call starts with ``#program base.``
 
         Returns
         -------
@@ -247,6 +249,6 @@ class Control:
         ValueError
             If no program has been parsed yet.
         """
-        if self._rewritten_program is None:
+        if not self._rewritten_programs:
             raise ValueError("No program has been parsed yet.")
-        return self._rewritten_program
+        return "\n".join(self._rewritten_programs)

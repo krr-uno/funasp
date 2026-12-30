@@ -92,6 +92,7 @@ class Library:
         message_limit: int = 25,
     ) -> None:
         """Initialize the clingo library wrapper and its message handling state."""
+        #: The errors reported so far, without other messages.
         self.error_messages: list[Message] = []
         self.shared = shared
         self.slotted = slotted
@@ -147,7 +148,8 @@ class Library:
 
     def handle_log_message(self, message: Message) -> None:
         """Capture, normalize, and optionally forward messages emitted by clingo."""
-        self.error_messages.append(message)
+        if message.code == MessageCode.Error:
+            self.error_messages.append(message)
         new_message = self.normalize_log_message(message)
         if (
             new_message

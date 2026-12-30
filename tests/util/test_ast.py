@@ -64,6 +64,20 @@ class TestVariableManager(unittest.TestCase):
         v = gen.fresh_variable(self.lib, self.loc, name="Y")
         self.assertEqual(v.name, "Y")
 
+    def test_is_number(self):
+        """An interval over numbers is not a number."""
+        for text, expected in {
+            "1": True,
+            "-1+2": True,
+            "1/2": False,
+            "1..2": False,
+            "1+(1..2)": False,
+            "a": False,
+        }.items():
+            with self.subTest(text):
+                term = ast.parse_term(self.lib, text)
+                self.assertEqual(util_ast.is_number(term), expected)
+
     def test_generator_isolated_instances(self):
         """Test generator isolated instances."""
         gen1 = util_ast.FreshVariableGenerator({"X"})

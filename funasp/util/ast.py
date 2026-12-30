@@ -1,6 +1,7 @@
-import sys
+from itertools import count
 from typing import (
     Any,
+    Callable,
     NamedTuple,
     Optional,
     Sequence,
@@ -212,6 +213,8 @@ class FreshVariableGenerator:
     def __init__(self, used: set[str] | None = None):
         """Initialize the generator with the set of already-used variable names."""
         self.used: set[str] = set(used) if used else set()
+        # For each name, the first number that may still be available.
+        self._next: dict[str, int] = {}
 
     def fresh_variable(
         self, lib: Library, location: Location, name: str = "V"
@@ -221,10 +224,11 @@ class FreshVariableGenerator:
             self.used.add(name)
             return ast.terms.TermVariable(lib, location, name, False)
 
-        for i in range(2, sys.maxsize):
+        for i in count(self._next.get(name, 2)):
             candidate = f"{name}{i}"
             if candidate not in self.used:
                 self.used.add(candidate)
+                self._next[name] = i + 1
                 return ast.terms.TermVariable(lib, location, candidate, False)
 
         assert False, "This will never happen, but makes mypy happy"  # pragma: no cover
@@ -279,15 +283,31 @@ def is_number(term: AST) -> bool:
     if isinstance(term, ast.terms.TermBinaryOperation):
         return (
             not is_partial_operation(term)
+            and term.operator_type != ast.terms.BinaryOperator.Interval
             and is_number(term.left)
             and is_number(term.right)
         )
     return False
 
 
-def has_several_values(node: AST) -> bool:
-    """Return whether a term contains an interval or a pool."""
-    found = (
+def contains(node: AST, predicate: Callable[[AST], bool]) -> bool:
+    """Return whether the predicate holds for the node or one of its descendants."""
+    found = predicate(node)
+
+    def visit(child: AST) -> None:
+        nonlocal found
+        found = found or contains(child, predicate)
+
+    if not found and not isinstance(
+        node, ast.terms.TermSymbolic | ast.terms.TermVariable
+    ):
+        node.visit(visit)
+    return found
+
+
+def is_interval_or_pool(node: AST) -> bool:
+    """Return whether the node itself is an interval or a pool."""
+    return (
         isinstance(node, ast.terms.TermBinaryOperation)
         and node.operator_type == ast.terms.BinaryOperator.Interval
     ) or (
@@ -297,13 +317,10 @@ def has_several_values(node: AST) -> bool:
         and len(node.pool) > 1
     )
 
-    def visit(node: AST) -> None:
-        nonlocal found
-        found = found or has_several_values(node)
 
-    if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
-        node.visit(visit)
-    return found
+def has_several_values(node: AST) -> bool:
+    """Return whether a term contains an interval or a pool."""
+    return contains(node, is_interval_or_pool)
 
 
 def is_total(node: AST) -> bool:

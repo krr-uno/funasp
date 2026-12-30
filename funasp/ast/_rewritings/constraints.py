@@ -69,7 +69,7 @@ def _functional_constraint(
     """
     library = context.lib.library
     location = _location(library)
-    anonymous_variable = ast.terms.TermVariable(library, location, "_")
+    anonymous_variable = ast.terms.TermVariable(library, location, "_", anonymous=True)
     return_variable = ast.terms.TermVariable(library, location, "V")
     arguments: list[ast.terms.Term] = [
         ast.terms.TermVariable(library, location, f"X{i}")
@@ -380,7 +380,10 @@ class ProgramParts:
 
     def enter_final(self) -> None:
         """Select the functions with projected tests in the current part."""
-        part = self._current
+        self._select_projected(self._current)
+
+    def _select_projected(self, part: _Part) -> None:
+        """Select the functions with projected tests in the given part."""
         self._context.projected_functions = self._bounded(part) | {
             function
             for function in part.guaranteed - self._context.declared_functions
@@ -398,6 +401,7 @@ class ProgramParts:
         tested = frozenset(context.tested_functions)
         for part in self._parts.values():
             context.set_program_parameters(part.parameters)
+            self._select_projected(part)
             constrained = part.guaranteed & tested
             needed = set(constrained)
             for _ in part.guarantees:

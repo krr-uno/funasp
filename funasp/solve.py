@@ -52,9 +52,6 @@ class Model:
             Select all atoms and terms as outputted by clingo.
         theory
             Select atoms added with `Model.extend`.
-        complement
-            Return the complement of the answer set w.r.t. to the atoms known
-            to the grounder.
 
         Returns
         -------

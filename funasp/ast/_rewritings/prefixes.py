@@ -22,6 +22,8 @@ The default prefix ``F`` is safe from collisions because user-written
 function names cannot start with an uppercase letter (those are variables).
 """
 
+from typing import Any
+
 from clingo_funasp import ast
 
 from funasp.ast import PARSER_PREFIX
@@ -59,20 +61,8 @@ def _rename_head(
         if not isinstance(literal, ast.literals.LiteralSymbolic):
             return head
         return ast.head.HeadSimpleLiteral(library, _rename_literal(context, literal))
-    if isinstance(head, ast.head.HeadSetAggregate):
-        elements = [
-            (
-                element.update(
-                    library, literal=_rename_literal(context, element.literal)
-                )
-                if isinstance(element.literal, ast.literals.LiteralSymbolic)
-                else element
-            )
-            for element in head.elements
-        ]
-        return head.update(library, elements=elements)
-    if isinstance(head, ast.head.HeadAggregate):
-        elements = [
+    if isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate):
+        elements: list[Any] = [
             (
                 element.update(
                     library, literal=_rename_literal(context, element.literal)
