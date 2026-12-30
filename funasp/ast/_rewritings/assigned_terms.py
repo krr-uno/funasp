@@ -84,6 +84,7 @@ from funasp.util.ast import (
     has_several_values,
     is_total,
     make_equation,
+    positive_atom,
 )
 
 
@@ -145,7 +146,7 @@ def _intensional_functions(
     context: RewriteContext, value: AST, *, ground: bool = False
 ) -> list[ast.terms.TermFunction]:
     """
-    Return the outermost terms over intensional functions in a value.
+    Return the outermost terms over intensional functions in a value or literal.
 
     Terms without variables, like ``g`` or ``f(1)``, cannot bind anything. They are only
     included if ``ground`` is true.
@@ -171,6 +172,12 @@ def _intensional_functions(
 
     def visit(node: AST) -> None:
         if isinstance(node, ast.terms.TermVariable):
+            return
+        if isinstance(node, ast.literals.LiteralSymbolic):
+            # The predicate of an atom may have the name of a function.
+            atom = positive_atom(node.atom)
+            if not isinstance(atom, ast.terms.TermSymbolic):
+                atom.visit(visit)
             return
         if isinstance(node, ast.terms.TermSymbolic):
             if ground:
@@ -221,7 +228,7 @@ def _definedness_literals(
 def _bound_variables(
     context: RewriteContext, body: Iterable[ast.body.BodyLiteral]
 ) -> set[str]:
-    """Return variables that are surely bound by the given body."""
+    """Return named variables that are surely bound by the given body."""
     lifter = ConditionLifter(context)
     bound: set[str] = set()
     equations: list[tuple[str, set[str]]] = []
@@ -234,11 +241,13 @@ def _bound_variables(
         if (
             isinstance(literal, ast.literals.LiteralComparison)
             and isinstance(literal.left, ast.terms.TermVariable)
+            and not literal.left.anonymous
             and literal.right[0].relation == ast.literals.Relation.Equal
         ):
             variables = collect_variables(literal.right[0].term)
             equations.append((literal.left.name, variables))
-    # An equation like ``X = Y+1`` binds ``X`` if ``Y`` is bound.
+    # An equation like ``X = Y+1`` binds ``X`` if ``Y`` is bound, but ``X = _`` does not.
+    bound.discard("_")
     for _ in equations:
         bound.update(name for name, variables in equations if variables <= bound)
     return bound
@@ -469,10 +478,14 @@ def _weaker_body(
     assignments = list(_assignments(statement.head))
     not_local = global_variables(statement) - {"_"}
     required: set[str] = set()
-    for _, (*arguments, _), _ in assignments:
+    for _, (*arguments, _), condition in assignments:
         if any(_intensional_functions(context, term) for term in arguments):
             return None
-        required.update(*map(collect_variables, arguments))
+        variables = set[str]().union(*map(collect_variables, arguments))
+        required |= variables
+        if not variables - {"_"} <= not_local:
+            # The condition is added, since it binds the local variables.
+            required.update(*map(collect_variables, condition))
     required &= not_local
     literals: list[ast.body.BodyLiteral] = []
     terms: list[ast.terms.TermFunction] = []
@@ -491,32 +504,35 @@ def _weaker_body(
     ):
         return None
 
-    def atoms(names: Sequence[str]) -> list[ast.body.BodyLiteral]:
-        return [
-            create_body_literal(
-                library, ast.terms.TermFunction(library, term.location, name, term.pool)
-            )
-            for name, term in zip(names, terms)
-        ]
+    def atom(name: str, term: ast.terms.TermFunction) -> ast.body.BodyLiteral:
+        return create_body_literal(
+            library, ast.terms.TermFunction(library, term.location, name, term.pool)
+        )
 
-    replaced = atoms([term.name for term in terms])
+    replaced = [(term, atom(term.name, term)) for term in terms]
     while True:
-        literals = [*replaced, *kept]
+        literals = [*(literal for _, literal in replaced), *kept]
         bound = _bound_variables(context, literals)
+        # In ``h(X+Y)``, the variable ``Y`` may only be bound by the value of a function.
         remaining = [
+            entry
+            for entry in replaced
+            if collect_variables(entry[1]) & not_local <= bound
+        ]
+        remaining_kept = [
             literal
             for literal in kept
             if collect_variables(literal) & not_local <= bound
         ]
-        if len(remaining) == len(kept):
+        if len(remaining) == len(replaced) and len(remaining_kept) == len(kept):
             break
-        kept = remaining
+        replaced, kept = remaining, remaining_kept
     if not required <= bound:
         return None
     joined = _components(literals, not_local, required)
     if len(joined) > len(_components(statement.body, not_local, required)):
         return None
-    signatures = [*map(term_signature, terms)]
+    signatures = [term_signature(term) for term, _ in replaced]
     names: list[str] | None = None
     for function in dict.fromkeys(function for function, _, _ in assignments):
         names = parts.derive_from(function, signatures)
@@ -525,8 +541,8 @@ def _weaker_body(
     assert names is not None
     connected = [literal for _, group in joined for literal in group]
     result = [
-        atom
-        for atom, literal in zip(atoms(names), replaced)
+        atom(name, term)
+        for name, (term, literal) in zip(names, replaced)
         if any(literal is other for other in connected)
     ]
     result.extend(
@@ -581,6 +597,7 @@ def derive_assigned_terms(
                 ast.body.BodySimpleLiteral(library, literal) for literal in condition
             )
         required = variables | global_body_variables
+        required = required.union(*map(collect_variables, literals)) - {"_"}
         terms = _intensional_functions(context, value)
         if terms and not required <= _bound_variables(
             context, [*statement.body, *literals]

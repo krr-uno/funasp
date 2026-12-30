@@ -303,6 +303,14 @@ class TheoryAtomUnnester:
             )
         return atom.update(self.library, **update) if update else None, equations
 
+    def element_equations(
+        self, element: ast.theory.TheoryAtomElement, signature: SymbolSignature
+    ) -> _Comparisons:
+        """Return the equations that rewriting an element adds to its condition."""
+        rewritten = self._unnest_element(element, signature, self._transformer())
+        condition: list[Any] = list(rewritten.condition) if rewritten else []
+        return condition[len(element.condition) :]
+
     def body_equations(self, atom: TheoryAtom) -> _Comparisons:
         """Return the equations that rewriting the atom adds to the body."""
         node: Any = atom

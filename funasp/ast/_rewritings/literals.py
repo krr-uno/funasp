@@ -17,6 +17,7 @@ from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     FreshVariableGenerator,
     make_equation,
+    positive_atom,
 )
 from funasp.util.iterables import map_none
 
@@ -145,7 +146,20 @@ class UnnestFunctionsInLiteralsTransformer:
         outer: bool = True,
     ) -> ast.literals.LiteralSymbolic | None:
         """Unnest intensional functions inside a symbolic literal."""
-        return node.transform(self.lib, self.unnest, outer=True)
+        return node.transform(self.lib, self.unnest_atom)
+
+    def unnest_atom(self, atom: Any) -> Any | None:
+        """
+        Unnest intensional functions in the arguments of an atom.
+
+        The predicate itself is not a function, also in ``-p(X)``, whose classical negation
+        is a unary minus in the AST.
+        """
+        positive = positive_atom(atom)
+        new = self._unnest_term(positive, outer=True)
+        if new is None or positive is atom:
+            return new
+        return atom.update(self.lib, right=new)
 
     def _flip_equality(
         self,
