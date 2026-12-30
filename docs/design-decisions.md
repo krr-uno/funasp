@@ -169,10 +169,12 @@ collisions is the responsibility of the user. Do not add a check, and do not rem
 
 ## Known bugs in other projects
 
-`funasp` currently requires clingo-funasp 6.0.0.post30, which has the following bugs also for
-programs without functions. No workaround in `funasp` is planned.
+`funasp` requires clingo-funasp 6.0.0.post31, which has the following bug also for programs without
+functions. No workaround in `funasp` is planned.
 
-- Some programs with constraints over `#count` have extra answer sets, in which atoms only
-  support each other. The option `--trans-ext=all` avoids this. It is
-  [fixed in clasp](https://github.com/potassco/clasp/issues/147).
-- `not not p(X*X)` is never satisfied.
+- `not not p(X*X)` is never satisfied. For the same reason, clingo treats `not p(X*X)` as true in a
+  disjunctive head, while `funasp` evaluates it correctly.
+
+Until 6.0.0.post30, some programs with constraints over `#count` had extra answer sets, in which
+atoms only support each other. This was a
+[bug in clasp](https://github.com/potassco/clasp/issues/147), and post31 contains the fix.
