@@ -88,6 +88,8 @@ Facts over numbers and strings, like `edge(1,2).`, skip all steps, since large i
 
 The rule of an auxiliary atom `AUXi` for a negated literal only gets other literals if the negated one does not bind all its variables (`_binding_literals` in `negated_conditions.py`): the positive literals of the condition and body over these variables, and further ones only if they are needed to bind them. If this copies several literals of the body, they move to a rule for one auxiliary atom, which replaces them in the statement as well (`_join`): with at least three atoms, or with two if a variable that they share is not needed elsewhere. In measurements, it was slower for two atoms otherwise. Literals with intensional functions, equations and atoms like `p(X*Y)` are always copied.
 
+Clingo rewrites the program again when it is added to the control. Its first rewriting replaces the `X` of `X = _` by a variable `__A_0` that is still marked as anonymous, so that the second one would treat its occurrences as different variables. `name_anonymous_variables` (`anonymous_variables.py`) removes the marks of variables that occur several times; the others keep them, since clingo projects them out.
+
 Shared state lives in `RewriteContext` (`_rewritings/context.py`): the `funasp.core.Library`, the function-name prefix, the clingo `RewriteContext`, and the accumulated set of `SymbolSignature`s (`types.py`).
 
 - `funasp/core.py` — `Library` (a wrapper around clingo's `Library` that captures/normalizes log messages — e.g. "undefined predicate F…" → "undefined intensional function …" — and carries the `processing_statement` text used in error reports).
