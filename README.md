@@ -120,11 +120,12 @@ Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is n
 a number. Clingo ignores such an `X` instead.
 
 A conditional literal without negation fails if a function or an arithmetic
-operation in its main literal is undefined:
+operation in its main literal is undefined, or if an interval there is empty:
 
 ```prolog
 ok :- rich(father(X)) : person(X).                      % false if some X has no father
 ok :- small(X+1) : value(X).                            % false if some X is not a number
+ok :- small(1..X) : value(X).                           % false if some X is less than 1
 ```
 
 ### Comparisons in rule heads

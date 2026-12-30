@@ -29,6 +29,10 @@ Hence, ``AUXi(X) : q(X)`` is added to the body, with the auxiliary rule
 ``AUXi(X) :- X+1 = _, q(X).`` A doubly negated literal gets ``not not AUXi(X) : q(X)``, so
 that it does not depend positively on the functions.
 
+An empty interval counts as undefined, too, so that ``p(1..X) : q(X)`` fails for ``X = 0``. It
+becomes ``AUXi(X) : q(X)`` with the rule ``AUXi(X) :- _ = (1..X,), p(Y) : Y = 1..X; q(X).``, which
+requires ``p`` for all values and also applies to terms like ``(1..2)/X``.
+
 Negated aggregates are lifted as well if a function or an arithmetic term that may
 be undefined occurs in their bounds: ``not #count{...} = f(X)`` becomes ``not AUXi(X)`` with the rule
 ``AUXi(X) :- #count{...} = f(X).`` Unnesting the bound in place would require
@@ -104,7 +108,6 @@ from funasp.util.ast import (
     create_literal,
     has_several_values,
     is_number,
-    is_partial_operation,
     make_equation,
 )
 
@@ -141,14 +144,6 @@ def _has_partial_arithmetic(node: AST) -> bool:
     return found
 
 
-def _is_interval(node: AST) -> TypeIs[ast.terms.TermBinaryOperation]:
-    """Return whether a term is an interval."""
-    return (
-        isinstance(node, ast.terms.TermBinaryOperation)
-        and node.operator_type == ast.terms.BinaryOperator.Interval
-    )
-
-
 def _replace_intervals(
     library: Library, node: Any, fresh: FreshVariableGenerator
 ) -> tuple[Any, list[ast.literals.LiteralComparison]]:
@@ -161,7 +156,11 @@ def _replace_intervals(
 
     def replace(node: Any) -> Any:
         new = node.transform(library, replace)
-        if new is not None or not _is_interval(node):
+        if (
+            new is not None
+            or not isinstance(node, ast.terms.TermBinaryOperation)
+            or node.operator_type != ast.terms.BinaryOperator.Interval
+        ):
             return new
         variable = fresh.fresh_variable(library, node.location, "Y")
         equations.append(make_equation(library, node.location, variable, node))
@@ -171,28 +170,11 @@ def _replace_intervals(
     return node if new is None else new, equations
 
 
-def _partial_terms(
-    library: Library, literal: ast.literals.Literal
-) -> tuple[list[Any], list[Any]]:
-    """
-    Return arithmetic terms that are defined if the ones in the literal are.
-
-    A term with an interval stands for several values. Clingo handles them, so usually
-    only the parts of such a term are required to be numbers. For ``X..Y+1`` these are
-    ``X+0`` and ``Y+1``. The second list has the terms like ``(1..2)/X``, which may be
-    undefined for some of these numbers and have to be checked for each value.
-    """
+def _partial_terms(literal: ast.literals.Literal) -> list[Any]:
+    """Return the outermost arithmetic terms of a literal that may be undefined."""
     result: list[Any] = []
-    ranges: list[Any] = []
 
-    def visit_bounds(node: Any) -> None:
-        if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
-            if _is_interval(node):
-                node.visit(visit, True)
-            else:
-                node.visit(visit_bounds)
-
-    def visit(node: Any, is_operand: bool) -> None:
+    def visit(node: Any) -> None:
         if is_number(node):
             return
         if isinstance(
@@ -201,35 +183,12 @@ def _partial_terms(
             | ast.terms.TermBinaryOperation
             | ast.terms.TermUnaryOperation,
         ):
-            if not has_several_values(node):
-                result.append(node)
-            elif is_partial_operation(node):
-                ranges.append(node)
-                visit_bounds(node)
-            else:
-                node.visit(visit, True)
-            return
-        if is_operand and isinstance(
-            node,
-            ast.terms.TermFunction | ast.terms.TermSymbolic | ast.terms.TermVariable,
-        ):
-            zero = ast.terms.TermSymbolic(
-                library, node.location, symbol.Number(library, 0)
-            )
-            result.append(
-                ast.terms.TermBinaryOperation(
-                    library, node.location, node, ast.terms.BinaryOperator.Plus, zero
-                )
-            )
-            return
-        if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
-            is_operand = is_operand and isinstance(
-                node, ast.terms.TermTuple | ast.terms.ArgumentTuple
-            )
-            node.visit(visit, is_operand)
+            result.append(node)
+        elif not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+            node.visit(visit)
 
-    visit(literal, False)
-    return result, ranges
+    visit(literal)
+    return result
 
 
 def _outer_terms(literal: _BodyAtom) -> dict[str, Any]:
@@ -1288,7 +1247,7 @@ class ConditionLifter:
             lifted = self._rewrite_main(node.literal, [], body)
             return node.update(self.library, literal=lifted) if lifted else node
         if isinstance(node, ast.body.BodyConditionalLiteral):
-            return self._rewrite_element(node, body)
+            return self._rewrite_element(self._require_all_values(node, body), body)
         if isinstance(node, ast.head.HeadDisjunction):
             return self._rewrite_disjunction(node, body)
         if isinstance(
@@ -1311,48 +1270,51 @@ class ConditionLifter:
         """Require the arithmetic terms in the main literal to be defined."""
         if node.literal.sign == ast.literals.Sign.Single:
             return []
-        terms, ranges = _partial_terms(self.library, node.literal)
-        if not terms and not ranges:
+        terms = _partial_terms(node.literal)
+        if not terms:
             return []
         anonymous = ast.terms.TermVariable(
             self.library, node.location, "_", anonymous=True
         )
-
-        def is_defined(term: Any) -> ast.body.BodySimpleLiteral:
-            return ast.body.BodySimpleLiteral(
+        rule_body: list[ast.body.BodyLiteral] = [
+            ast.body.BodySimpleLiteral(
                 self.library,
                 make_equation(self.library, node.location, term, anonymous),
             )
-
-        binding = self._binding_literals(node.literal, node.condition, body)
-        rule_body: list[ast.body.BodyLiteral] = [*map(is_defined, terms)]
-        for term in ranges:
-            # For ``(1..2)/X`` this is ``AUXi(X,Y) : Y = 1..2`` with the rule
-            # ``AUXi(X,Y) :- Y/X = _, Y = 1..2, q(X).``
-            fresh = FreshVariableGenerator(_variables([node.literal, *binding]))
-            values: list[ast.literals.LiteralComparison] = []
-            while has_several_values(term):
-                term, equations = _replace_intervals(self.library, term, fresh)
-                values.extend(equations)
-            atom = self._add_rule(
-                node.location,
-                _variables([term]),
-                [
-                    is_defined(term),
-                    *(ast.body.BodySimpleLiteral(self.library, v) for v in values),
-                    *binding,
-                ],
-            )
-            rule_body.append(
-                ast.body.BodyConditionalLiteral(
-                    self.library, node.location, atom, values
-                )
-            )
-        rule_body.extend(binding)
-        atom = self._add_rule(
-            node.location, _variables([*terms, *ranges]), rule_body
-        ).update(self.library, sign=node.literal.sign)
+            for term in terms
+        ]
+        rule_body.extend(self._binding_literals(node.literal, node.condition, body))
+        atom = self._add_rule(node.location, _variables(terms), rule_body)
+        atom = atom.update(self.library, sign=node.literal.sign)
         return [node.update(self.library, literal=atom)]
+
+    def _require_all_values(
+        self, node: ast.body.BodyConditionalLiteral, body: _Body
+    ) -> ast.body.BodyConditionalLiteral:
+        """
+        Replace a main literal with intervals by one that needs a value for each of them.
+
+        For ``p(1..X) : q(X)`` this is ``AUXi(X) : q(X)`` with the rule
+        ``AUXi(X) :- _ = (1..X,), p(Y) : Y = 1..X; q(X).``
+        """
+        literal = node.literal
+        if literal.sign == ast.literals.Sign.Single or not has_several_values(literal):
+            return node
+        variables = _variables([literal])
+        binding = (
+            self._binding_literals(literal, node.condition, body) if variables else []
+        )
+        positive = ast.body.BodySimpleLiteral(
+            self.library, literal.update(self.library, sign=ast.literals.Sign.NoSign)
+        )
+        atom = self._add_rule(
+            node.location,
+            variables,
+            [*self._for_all_values(positive, variables, binding), *binding],
+        )
+        return node.update(
+            self.library, literal=atom.update(self.library, sign=literal.sign)
+        )
 
     def _rewrite_disjunction(
         self, node: ast.head.HeadDisjunction, body: _Body

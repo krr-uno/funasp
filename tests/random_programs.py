@@ -12,14 +12,17 @@ code of funasp. It is deliberately simple:
 - every pool is expanded into copies of the statement, element or literal,
 - a negated literal or aggregate also holds if it has undefined arithmetic,
 - a negated literal or aggregate with intervals holds unless they have values and the
-  literal without its negation holds for all of them, and
+  literal without its negation holds for all of them,
+- another main literal of a conditional literal only holds if its intervals have values
+  and it holds for all of them, and
 - functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
 
 Variables range over the predicate ``d`` or are bound by an aggregate, so that all
 programs are safe. The auxiliary rules use ``aux0`` for all values that they may have.
 
-Arithmetic and intervals only occur in negated literals and in the bounds of negated
-aggregates, because funasp and clingo treat undefined operations differently on purpose. Atoms with functions in set aggregates are left out as well,
+Arithmetic and intervals only occur in negated literals, in main literals of conditional
+literals and in the bounds of negated aggregates, because funasp and clingo treat undefined
+operations differently on purpose. Atoms with functions in set aggregates are left out as well,
 since the paper does not say how to count them.
 """
 
@@ -279,6 +282,15 @@ class Generator:
         self.has_arithmetic = False
         return literal
 
+    def main_literal(self, variables: Sequence[str]) -> Literal:
+        """Generate the main literal of a conditional literal, possibly with arithmetic."""
+        if self.random.random() < 0.6:
+            return self.literal(variables)
+        self.has_arithmetic = True
+        literal = self.literal(variables)
+        self.has_arithmetic = False
+        return replace(literal, sign=self.random.choice(["", "not not "]))
+
     def body_literal(self, variables: Sequence[str]) -> Any:
         """Generate a body literal."""
         local = [*variables, "Z"]
@@ -288,7 +300,7 @@ class Generator:
         if number < 0.6:
             return self.condition(variables)
         if number < 0.75:
-            return Conditional(self.literal(local), self.condition(local))
+            return Conditional(self.main_literal(local), self.condition(local))
         relation = self.random.choice(["=", ">=", "<"])
         if number < 0.9:
             term = self.term(local, 1)
@@ -495,9 +507,27 @@ class Translator:
         variables = variables_of(literal.left, literal.right)
         intervals: list[tuple[str, Term]] = []
         split = split_intervals(literal, intervals)
-        if intervals:
+        if intervals and literal.sign == "not ":
             return self.negated(variables, intervals, self.positive(split))
+        if intervals:
+            atom = self.for_all(variables, intervals, self.positive(split))
+            return f"{literal.sign}{atom}"
         return f"{literal.sign}{self.auxiliary(variables, self.positive(literal))}"
+
+    def for_all(
+        self,
+        variables: Iterable[str],
+        intervals: Sequence[tuple[str, Term]],
+        body: Iterable[str],
+    ) -> str:
+        """Translate a body that has to hold for all values of some intervals."""
+        values: list[str] = []
+        for name, interval in intervals:
+            values.append(f"{name} = {self.flat(interval, values)}")
+        names = [*sorted(variables), *(name for name, _ in intervals)]
+        atom = self.auxiliary(names, body)
+        nonempty = self.auxiliary(variables, values)
+        return self.auxiliary(variables, [nonempty, f"{atom} : {', '.join(values)}"])
 
     def negated(
         self,
