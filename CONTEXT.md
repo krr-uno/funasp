@@ -3,7 +3,8 @@
 The domain language of **funasp** — an extension of Answer Set Programming with
 intensional functions and aggregates. Terms are anchored on the paper
 *"Answer Set Programs with Intensional Functions and Aggregates"*
-(`references/funasp.pdf`); the code's own names for the same concepts are listed
+([arXiv 2612.08207](https://arxiv.org/abs/2612.08207); `references/funasp.pdf` is an
+earlier version); the code's own names for the same concepts are listed
 under `_Avoid_`.
 
 ## Language
@@ -30,14 +31,34 @@ data. The complement of intensional.
 **Undefined**:
 The state of an intensional function at arguments where it has no value. `f(t)=v`
 holds only when `f(t)` is defined and equals `v`, so `not f(t)=_` means "`f(t)`
-is undefined" — making undefinedness observable and non-monotonic.
+is undefined" — making undefinedness observable and non-monotonic. Arithmetic
+operations like `a+1` and empty intervals like `1..0` are undefined, too, and make a
+negated literal true.
+
+**Integer function**:
+An intensional function declared with `&int { f\1 }.`, which can be used in the
+constraints of clingcon. Values that are not integers are ignored.
+_Avoid_: integer variable, which is a variable of clingcon like `start(a)` that no rule
+assigns
+
+### Variables
+
+**Local variable**:
+A variable that only occurs in one element of an aggregate or choice, one conditional
+literal, or one negated literal. In `s :- not p(X).`, `X` is local, so the rule is safe
+and means "there is no `X` with `p(X)`".
+_Avoid_: unsafe variable
+
+**Global variable**:
+Any other variable. It must be bound by the rule, e.g., by a positive atom or as an
+argument of a function outside of `not`.
 
 ### Assignments and rules
 
 **Assignment**:
 A rule head `f(t) := t'` that defines the value of intensional function `f` at
 arguments `t` to be `t'`. Contrast a body *equation* `f(t) = t'`, which tests a
-value rather than defining one.
+value rather than defining one. An equation in a head is a test as well.
 
 **Some-choice rule**:
 A choice rule `f(t) := #some{...}` that gives `f(t)` one value from the
@@ -57,8 +78,10 @@ defining the function value as the aggregate result.
 
 **Answer set**:
 A stable model of a funasp program, projected onto its predicate atoms `p(t)`
-and function facts `f(t)=t'`. On function-free programs it coincides exactly with
-clingo's, so funasp is a conservative extension.
+and function facts `f(t)=t'`. On function-free programs, it coincides with clingo's
+except where a negated literal has undefined arithmetic or an empty interval. Some
+programs that clingo rejects as unsafe are accepted, and the other way around (see
+[design decisions](docs/design-decisions.md)).
 
 **Plain program**:
 A program in normal form where every intensional-function symbol appears only as
@@ -77,5 +100,13 @@ constraint; answer sets correspond one-to-one.
 
 **Uniqueness constraint**:
 The per-function constraint flattening adds to forbid two values for the same
-arguments (`⊥ :- pf(X,Y), #count{Z:pf(X,Z)}>1`), enforcing functionality.
+arguments (`⊥ :- pf(X,Y), #count{Z:pf(X,Z)}>1`), enforcing functionality. The code
+replaces `pf(X,Y)` by an auxiliary atom, see *may be defined*.
 _Avoid_: functionality constraint
+
+**May be defined** (`MDF_f(X)` in the code):
+An auxiliary atom that holds if the body of some rule assigning `f(X)` holds, even if
+the rule is a choice.
+
+**Surely defined** (`SDF_f(X)` in the code):
+An auxiliary atom that holds if some rule certainly gives `f(X)` a value.

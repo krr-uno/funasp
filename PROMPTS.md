@@ -1,3 +1,7 @@
+> This file is a log of prompts and answers up to June 2026. It is kept as a
+> record and is not updated, so it mentions modules and names that no longer exist. For the
+> current state, see [CLAUDE.md](CLAUDE.md) and [docs/design-decisions.md](docs/design-decisions.md).
+
 We are use a new parser that accepts the same language but uses a different internal representacion.
 Instead of using functions `funasp.fun_ast.parsing.parser.parse_string` and `funasp.fun_ast.parsing.parser.parse_files` we are going to use functions `clingo_funasp.parse_string` and `clingo_funasp.parse_files`.
 
