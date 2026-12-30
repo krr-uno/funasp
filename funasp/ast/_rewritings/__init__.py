@@ -155,10 +155,11 @@ def rewrite_statements(
             if isinstance(directive, ast.statements.StatementProgram):
                 context.set_program_parameters(directive.arguments)
                 parts.enter(directive)
-        if is_some_assignment(stmt.original):
+        is_some = is_some_assignment(stmt.original)
+        if is_some:
             stmt.rewrite(partial(bind_some_arguments, context))
         stmt.rewrite(partial(check_constraints, context))
-        stmt.rewrite(partial(restrict_integer_functions, context))
+        stmt.rewrite(partial(restrict_integer_functions, context, is_some=is_some))
         stmt.rewrite(partial(lift_negated_conditions, context))
         stmt.rewrite(partial(derive_assigned_terms, context, parts))
     parts.select_guarantees()

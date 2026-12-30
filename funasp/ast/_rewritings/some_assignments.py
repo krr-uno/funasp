@@ -12,6 +12,9 @@ i.e. exactly one value is chosen whenever at least one candidate exists.
 The ``FS`` marker is unambiguous: user-written function names cannot start
 with an uppercase letter, so ``F`` + name never yields ``FS...``.
 
+An empty ``#some{ }`` is treated like ``#some{ 0 : #false }``, so that the function is still
+known to be intensional and undefined.
+
 Each function on the left gets its own choice. Pools like ``f(a;b)`` were expanded
 before. This step runs before the prefix renaming pass, so the marker is always the
 parser's literal ``FS``.
@@ -33,7 +36,7 @@ elements, so that it would select one value for all functions together. The equa
 ``X = X`` in the body makes them global, so that clingo reports them.
 """
 
-from typing import Sequence
+from typing import Any, Sequence
 
 from clingo_funasp import ast, symbol
 
@@ -86,6 +89,16 @@ def rewrite_some_assignments(
     return _rewrite_some(context, statement, head, name, entry.arguments)
 
 
+def _no_value(context: RewriteContext, location: Any) -> ast.head.HeadAggregateElement:
+    """Return the element ``0 : #false``, which has no instances."""
+    library = context.lib.library
+    zero = ast.terms.TermSymbolic(library, location, symbol.Number(library, 0))
+    false = ast.literals.LiteralBoolean(
+        library, location, ast.literals.Sign.NoSign, False
+    )
+    return ast.head.HeadAggregateElement(library, location, [zero], false, [false])
+
+
 def _rewrite_some(
     context: RewriteContext,
     statement: ast.statements.StatementRule,
@@ -99,7 +112,8 @@ def _rewrite_some(
 
     choice_elements: list[ast.aggregates.SetAggregateElement] = []
     count_elements: list[ast.body.BodyAggregateElement] = []
-    for element in head.elements:
+    # Without elements, one that never applies keeps the function in the statement.
+    for element in head.elements or [_no_value(context, head.location)]:
         if len(element.tuple) == 1:
             value: ast.terms.Term = element.tuple[0]
         else:

@@ -19,6 +19,9 @@ undefined arithmetic::
 
     Ff(X,Y+0) :- p(X,Y).
 
+In a ``#some`` assignment, zero is also added to the values that are counted in the body, since
+the choice would otherwise require a value if there are only others.
+
 The declaration itself is removed. It is an ordinary theory atom if the program defines
 ``&int`` with ``#theory``.
 """
@@ -131,6 +134,7 @@ def _is_integer(context: RewriteContext, term: Any) -> bool:
     if isinstance(term, ast.terms.TermSymbolic):
         return term.symbol.type == symbol.SymbolType.Number or (
             term.symbol.type == symbol.SymbolType.Function
+            and term.symbol.is_positive
             and SymbolSignature(term.symbol.name, len(term.symbol.arguments))
             in context.integer_functions
         )
@@ -140,6 +144,12 @@ def _is_integer(context: RewriteContext, term: Any) -> bool:
             in context.integer_functions
             for entry in term.pool
         )
+    if (
+        isinstance(term, ast.terms.TermUnaryOperation)
+        and term.operator_type == ast.terms.UnaryOperator.Minus
+    ):
+        # The term ``-a`` is defined, too.
+        return _is_integer(context, term.right)
     return isinstance(
         term,
         ast.terms.TermBinaryOperation
@@ -148,10 +158,45 @@ def _is_integer(context: RewriteContext, term: Any) -> bool:
     )
 
 
+def _restrict_candidates(
+    context: RewriteContext, statement: ast.statements.StatementRule
+) -> ast.statements.StatementRule:
+    """
+    Count the values that the choice of a rewritten ``#some`` assignment assigns.
+
+    The aggregate that requires a value is the first one in the body. Its elements
+    correspond to those of the choice.
+    """
+    library = context.lib.library
+    assert isinstance(statement.head, ast.head.HeadSetAggregate)
+    body = list(statement.body)
+    index, count = next(
+        (i, literal)
+        for i, literal in enumerate(body)
+        if isinstance(literal, ast.body.BodyAggregate)
+    )
+    elements: list[ast.body.BodyAggregateElement] = []
+    for choice, element in zip(statement.head.elements, count.elements, strict=True):
+        assert isinstance(choice.literal, ast.literals.LiteralSymbolic)
+        assert isinstance(choice.literal.atom, ast.terms.TermFunction)
+        value = choice.literal.atom.pool[0].arguments[-1]
+        assert isinstance(value, ast.terms.Term)
+        elements.append(element.update(library, tuple=[value]))
+    body[index] = count.update(library, elements=elements)
+    return statement.update(library, body=body)
+
+
 def restrict_integer_functions(
-    context: RewriteContext, statement: ast.statements.Statement
+    context: RewriteContext,
+    statement: ast.statements.Statement,
+    *,
+    is_some: bool = False,
 ) -> ast.statements.Statement:
-    """Ensure that a rule assigns only integers to integer functions."""
+    """
+    Ensure that a rule assigns only integers to integer functions.
+
+    If ``is_some`` is true, the rule is a rewritten ``#some`` assignment.
+    """
     if not context.integer_functions or not isinstance(
         statement, ast.statements.StatementRule
     ):
@@ -196,7 +241,10 @@ def restrict_integer_functions(
         return None
 
     head = visit(statement.head)
-    return statement if head is None else statement.update(library, head=head)
+    if head is None:
+        return statement
+    statement = statement.update(library, head=head)
+    return _restrict_candidates(context, statement) if is_some else statement
 
 
 def _check_constraint(context: RewriteContext, atom: TheoryAtom) -> None:

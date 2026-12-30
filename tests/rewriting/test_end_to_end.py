@@ -8,6 +8,7 @@ import unittest
 
 from clingo_funasp import ast
 from clingo_funasp.control import Control as ClingoControl
+from clingo_funasp.symbol import Number, Symbol
 
 from funasp.ast import RewriteContext, parse_string, rewrite_statements
 from funasp.control import Control
@@ -88,6 +89,58 @@ class TestEndToEnd(unittest.TestCase):
         for program, expected in cases.items():
             with self.subTest(program):
                 self.assertCountEqual(self.get_models(show + program), expected)
+
+    def test_empty_some(self):
+        """A function assigned by an empty ``#some`` is undefined."""
+        cases = {
+            "f(1) := #some{}. a :- f(1) != 2. b :- not f(1) = 2.": ["b"],
+            "f(1) := #some{}. a :- f(1) = f(1).": [""],
+            "q(1). f(X) := #some{} :- q(X).": ["q(1)"],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(self.get_models(program), expected)
+        with self.assertRaises(RuntimeError):
+            self.get_models("f(X) := #some{}.")
+
+    def test_external_functions(self):
+        """External functions differ from intensional functions with the same name."""
+
+        class Context:
+            """Functions for the grounder."""
+
+            def __init__(self, library: Library) -> None:
+                self.library = library.library
+
+            def f(self, value: Symbol) -> Symbol:
+                """Add 100 to a number."""
+                return Number(self.library, value.number + 100)
+
+            def g(self) -> Symbol:
+                """Return a constant."""
+                return Number(self.library, 7)
+
+        cases = {
+            "f(1) := 2. p(@f(1)).": ["p(101) f(1)=2"],
+            "f(1) := 2. p(X) :- @f(1) = X.": ["p(101) f(1)=2"],
+            "f(1) := 2. a :- not @f(1) = 2.": ["a f(1)=2"],
+            "f(1) := @f(1).": ["f(1)=101"],
+            "g := 2. p(@g). p(g).": ["p(2) p(7) g=2"],
+            # Two values for h(2).
+            "f(1) := 1. q(2). p(102). h(X) := 1..2 :- p(@f(X)), q(X).": [],
+            # The argument of an external function is not bound by it.
+            "f(1) := 1. d(1..2). p(101,1). n := #count{ X : d(X), not p(@f(X),f(1)) }.": [
+                "d(1) d(2) p(101,1) f(1)=1 n=1"
+            ],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                library = Library()
+                control = Control(library, ["0"])
+                control.parse_string(program)
+                control.ground(context=Context(library))
+                models = [" ".join(str(model).split()) for model in control.solve()]
+                self.assertEqual(models, expected)
 
     def test_some_with_unsafe_arguments(self):
         """The body has to bind the variables in the arguments of ``#some``."""
@@ -376,7 +429,10 @@ class TestEndToEnd(unittest.TestCase):
             ),
             "undefined arithmetic": ("a :- X = b, not d(1;X+1).", ["a"]),
             "undefined function": ("r(X) :- d(X), not d(f(1;X)).", ["r(2)"]),
-            "pool with an interval": ("a :- not d(1;1..2). r(1) :- not d(1;1..3).", ["r(1)"]),
+            "pool with an interval": (
+                "a :- not d(1;1..2). r(1) :- not d(1;1..3).",
+                ["r(1)"],
+            ),
             "pool with an interval and a variable": (
                 "r(X) :- d(X), not f((1..X;X)) = _.",
                 ["r(2)"],
@@ -454,7 +510,10 @@ class TestEndToEnd(unittest.TestCase):
                 f"a(X) :- d(X), not {aggregate} = f(1..X).",
                 ["a(2) a(b)"],
             ),
-            "empty interval": (f"a(X) :- d(X), not {aggregate} = 3..X.", ["a(1) a(2) a(b)"]),
+            "empty interval": (
+                f"a(X) :- d(X), not {aggregate} = 3..X.",
+                ["a(1) a(2) a(b)"],
+            ),
             "pool with an interval": (
                 f"a(X) :- d(X), not {aggregate} = (3;3..X+2).",
                 ["a(2) a(b)"],
