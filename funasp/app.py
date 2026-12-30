@@ -71,8 +71,10 @@ class FaspApp(App):
                 print(self._control.get_rewritten_program())
                 return
         except (ParsingException, RewritingException) as e:
-            for error in e.errors:
-                sys.stderr.write(str(error) + "\n")
+            # The logger has already printed the errors of the parser.
+            if isinstance(e, RewritingException) or self._library.logger is None:
+                for error in e.errors:
+                    sys.stderr.write(str(error) + "\n")
             self._errors.append(e)
             return
         except RuntimeError as e:

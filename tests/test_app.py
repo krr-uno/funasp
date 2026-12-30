@@ -128,9 +128,11 @@ class TestControl(unittest.TestCase):
         """Test app syntax error."""
         example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
 
-        # NOTE: No Error raised? app.py line:67-68
         out, err, code = self.execute_app([example_file])
-        self.assertIn("syntax error", err)
+        self.assertEqual(
+            err.count("error: expected one of ',' ';' '.' but got <eof>"), 1
+        )
+        self.assertEqual(err.count("error:"), 1)
         self.assertIn("*** ERROR: (fasp): parsing failed", err)
         self.assertEqual(code, 65)
 
@@ -196,14 +198,14 @@ class TestControl(unittest.TestCase):
         """Assignments are printed with clingo's template for assignments."""
         files = [TEST_EXAMPLES_PATH / "assignments.lp"]
         cases = {
-            "default": ([], "p\nAssignment:\nc=1 f(2)=3 f(10)=(a,\"b c\")\n"),
+            "default": ([], 'p\nAssignment:\nc=1 f(2)=3 f(10)=(a,"b c")\n'),
             "prefix": (
                 ["--prefix-fun=G"],
-                "p\nAssignment:\nc=1 f(2)=3 f(10)=(a,\"b c\")\n",
+                'p\nAssignment:\nc=1 f(2)=3 f(10)=(a,"b c")\n',
             ),
             "template": (
                 ["--out-assign=Values:,__csp/2:%0 := %1"],
-                "p\nValues:\nc := 1 f(2) := 3 f(10) := (a,\"b c\")\n",
+                'p\nValues:\nc := 1 f(2) := 3 f(10) := (a,"b c")\n',
             ),
         }
         for name, (options, expected) in cases.items():

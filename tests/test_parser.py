@@ -22,6 +22,7 @@ standard clingo AST nodes:
 """
 
 import os
+import tempfile
 import textwrap
 import unittest
 
@@ -411,10 +412,28 @@ class TestParseAssignment2(unittest.TestCase):
             [str(e.original) for e in expected],
         )
 
+    def test_show_function(self):
+        """The value of a show statement for a function is printed."""
+        code = "#show f\\1. [false]\n#show f\\1.\n#show p/1. [false]"
+        statements = parse_string(self.lib, code)
+        self.assertEqual("\n".join(map(str, statements)), code)
+
+    def test_parse_files_without_other_messages(self):
+        """Messages that are not errors do not become syntactic errors."""
+        with tempfile.TemporaryDirectory() as directory:
+            included = os.path.join(directory, "included.lp")
+            main = os.path.join(directory, "main.lp")
+            with open(included, "w") as file:
+                file.write("c.")
+            with open(main, "w") as file:
+                file.write('#include "included.lp". ' * 2 + "a :- b")
+            with self.assertRaises(ParsingException) as cm:
+                parse_files(self.lib, [main])
+        self.assertEqual(len(cm.exception.errors), 1)
+        self.assertIn("expected one of", cm.exception.errors[0].message)
+
     def test_parse_files_error(self):
         """Test that parse_files raises ParsingException on syntax errors."""
-        import tempfile
-
         with tempfile.NamedTemporaryFile("w", suffix=".lp", delete=False) as file:
             file.write("1 := 2.\n")
             file.flush()

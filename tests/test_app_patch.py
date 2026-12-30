@@ -6,8 +6,9 @@ import io, contextlib
 from unittest.mock import patch
 
 
-from funasp.app import main
+from funasp.app import fasp_main, main
 from funasp.control import Control
+from funasp.core import Library
 
 from tests.examples import EXAMPLES
 
@@ -161,9 +162,21 @@ class TestControl(unittest.TestCase):
         """Test app syntax error."""
         example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
 
-        # NOTE: No Error raised? app.py line:67-68
-        out, err = self.execute_app([example_file])
-        self.assertIn("syntax error", err)
+        with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                main([str(example_file)])
+        self.assertEqual(
+            err.getvalue().count("error: expected one of ',' ';' '.' but got <eof>"), 1
+        )
+        self.assertEqual(err.getvalue().count("error:"), 1)
+
+    def test_app_syntax_error_without_logger(self):
+        """Errors are printed if the library does not report messages."""
+        example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
+        with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                fasp_main(Library(), [str(example_file)])
+        self.assertEqual(err.getvalue().count("error: syntax error"), 1)
 
     def test_app_unsafe(self):
         """Test app unsafe."""

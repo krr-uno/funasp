@@ -803,9 +803,18 @@ class TestNegatedConditions(unittest.TestCase):
                 self.models(f"{facts} {rule}")
 
     def test_head_definedness(self):
-        """A doubly negated definedness test in a head acts as a constraint."""
-        rule = "not not f(X) = _ :- q(X)."
+        """A definedness test in a head requires the function to be defined."""
+        for head in ("not not f(X) = _", "f(X) = _", "_ = f(X)"):
+            with self.subTest(head):
+                rule = f"{head} :- q(X)."
+                self.assertEqual(
+                    self.models(f"q(1..2). f(1..2) := 5. {rule}"),
+                    ["q(1) q(2)\nf(1)=5 f(2)=5"],
+                )
+                self.assertEqual(self.models(f"q(1..2). f(1) := 5. {rule}"), [])
         self.assertEqual(
-            self.models(f"q(1..2). f(1..2) := 5. {rule}"), ["q(1) q(2)\nf(1)=5 f(2)=5"]
+            self.models("{ g := 1 }. f(1) := 1. f(g) = _."), ["f(1)=1 g=1"]
         )
-        self.assertEqual(self.models(f"q(1..2). f(1) := 5. {rule}"), [])
+        self.assertEqual(self.models("{ f := 1 }. not f = _."), [""])
+        with self.assertRaises(RuntimeError):
+            self.models("f(1) := 1. f(X) = _.")
