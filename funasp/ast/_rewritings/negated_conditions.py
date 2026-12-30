@@ -26,7 +26,8 @@ there.
 Clingo also drops the instances of ``p(X+1) : q(X)`` where ``X+1`` is undefined. Like
 ``p(f(X)) : q(X)``, which fails if ``f(X)`` is undefined, this literal has to fail.
 Hence, ``AUXi(X) : q(X)`` is added to the body, with the auxiliary rule
-``AUXi(X) :- X+1 = _, q(X).``
+``AUXi(X) :- X+1 = _, q(X).`` A doubly negated literal gets ``not not AUXi(X) : q(X)``, so
+that it does not depend positively on the functions.
 
 Negated aggregates are lifted as well if a function or an arithmetic term that may
 be undefined occurs in their bounds: ``not #count{...} = f(X)`` becomes ``not AUXi(X)`` with the rule
@@ -50,6 +51,10 @@ In bodies, variables that only occur in a negated literal are local to it, as in
 ``not p(X)``. For ``not p(X,1..2)``, which holds if there is no ``X`` for one of the values,
 the rule is ``AUXi :- _ = (1..2,), AUXj(Y) : Y = 1..2.`` with
 ``AUXj(Y) :- p(X,Y), Y = 1..2.``
+
+Clingcon adds up the elements of a theory atom even if they are equal. As with a pool,
+``&sum{ x : not p(1..2) }`` counts ``x`` once for each value that is not in ``p``. The literal
+becomes ``AUXi(Y)`` with the rule ``AUXi(Y) :- Y = 1..2, not p(Y).``
 
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
@@ -89,6 +94,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
+from funasp.ast._rewritings.negated_literals import negate_as_conditional
 from funasp.ast._rewritings.pools import PoolExpander
 from funasp.ast._rewritings.theory_atoms import TheoryAtom, TheoryAtomUnnester
 from funasp.ast._rewritings.types import StatementWithBody, SymbolSignature
@@ -98,6 +104,7 @@ from funasp.util.ast import (
     create_literal,
     has_several_values,
     is_number,
+    is_partial_operation,
     make_equation,
 )
 
@@ -134,15 +141,56 @@ def _has_partial_arithmetic(node: AST) -> bool:
     return found
 
 
-def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]:
+def _is_interval(node: AST) -> TypeIs[ast.terms.TermBinaryOperation]:
+    """Return whether a term is an interval."""
+    return (
+        isinstance(node, ast.terms.TermBinaryOperation)
+        and node.operator_type == ast.terms.BinaryOperator.Interval
+    )
+
+
+def _replace_intervals(
+    library: Library, node: Any, fresh: FreshVariableGenerator
+) -> tuple[Any, list[ast.literals.LiteralComparison]]:
+    """
+    Replace the intervals without another interval inside by fresh variables.
+
+    Returns the new node together with an equation like ``Y = 1..X`` for each interval.
+    """
+    equations: list[ast.literals.LiteralComparison] = []
+
+    def replace(node: Any) -> Any:
+        new = node.transform(library, replace)
+        if new is not None or not _is_interval(node):
+            return new
+        variable = fresh.fresh_variable(library, node.location, "Y")
+        equations.append(make_equation(library, node.location, variable, node))
+        return variable
+
+    new = replace(node)
+    return node if new is None else new, equations
+
+
+def _partial_terms(
+    library: Library, literal: ast.literals.Literal
+) -> tuple[list[Any], list[Any]]:
     """
     Return arithmetic terms that are defined if the ones in the literal are.
 
-    A term with an interval or a pool stands for several values. Clingo handles
-    them, so only the parts of such a term are required to be numbers. For
-    ``X..Y+1`` these are ``X+0`` and ``Y+1``.
+    A term with an interval stands for several values. Clingo handles them, so usually
+    only the parts of such a term are required to be numbers. For ``X..Y+1`` these are
+    ``X+0`` and ``Y+1``. The second list has the terms like ``(1..2)/X``, which may be
+    undefined for some of these numbers and have to be checked for each value.
     """
     result: list[Any] = []
+    ranges: list[Any] = []
+
+    def visit_bounds(node: Any) -> None:
+        if not isinstance(node, ast.terms.TermSymbolic | ast.terms.TermVariable):
+            if _is_interval(node):
+                node.visit(visit, True)
+            else:
+                node.visit(visit_bounds)
 
     def visit(node: Any, is_operand: bool) -> None:
         if is_number(node):
@@ -153,10 +201,13 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
             | ast.terms.TermBinaryOperation
             | ast.terms.TermUnaryOperation,
         ):
-            if has_several_values(node):
-                node.visit(visit, True)
-            else:
+            if not has_several_values(node):
                 result.append(node)
+            elif is_partial_operation(node):
+                ranges.append(node)
+                visit_bounds(node)
+            else:
+                node.visit(visit, True)
             return
         if is_operand and isinstance(
             node,
@@ -178,7 +229,7 @@ def _partial_terms(library: Library, literal: ast.literals.Literal) -> list[Any]
             node.visit(visit, is_operand)
 
     visit(literal, False)
-    return result
+    return result, ranges
 
 
 def _is_negated_with_several_values(literal: ast.literals.Literal) -> bool:
@@ -495,15 +546,19 @@ class ConditionLifter:
             ),
         )
         assert isinstance(atom, ast.literals.LiteralSymbolic)
+        self._derive(atom, body)
+        return atom
+
+    def _derive(self, atom: ast.literals.LiteralSymbolic, body: _Body) -> None:
+        """Add a rule deriving the atom from the body."""
         rule = ast.statements.StatementRule(
             self.library,
-            location,
+            atom.location,
             ast.head.HeadSimpleLiteral(self.library, atom),
             body,
         )
         # The body may contain aggregates with negated conditions itself.
         self.auxiliary.append(self.rewrite_statement(rule))
-        return atom
 
     def _is_negated_aggregate(self, literal: ast.body.BodyLiteral) -> TypeIs[_BodyAtom]:
         """
@@ -906,66 +961,140 @@ class ConditionLifter:
         literals are added to that rule. The given variables are the global ones. For
         others, like ``X`` in ``p(X,1..2)``, the rule is used as well, so that the literal
         holds if there is such an ``X`` for each value.
+
+        The inner interval of ``p(f(1..2)..3)`` is replaced first. The rule for ``AUXi(Y)``
+        then treats ``p(f(Y)..3)`` in the same way, so that each of these intervals needs
+        a value.
         """
         fresh = FreshVariableGenerator(_variables([literal, *binding]))
-        intervals: list[ast.terms.Term] = []
+        holds: ast.body.BodySimpleLiteral | _Aggregate
         condition: list[ast.literals.LiteralComparison] = []
-
-        def replace(node: Any) -> Any:
-            if not (
-                isinstance(node, ast.terms.TermBinaryOperation)
-                and node.operator_type == ast.terms.BinaryOperator.Interval
-            ):
-                return node.transform(self.library, replace)
-            variable = fresh.fresh_variable(self.library, node.location, "Y")
-            intervals.append(node)
-            condition.append(make_equation(self.library, node.location, variable, node))
-            return variable
-
-        holds: ast.body.BodyLiteral
         location: Any
         if isinstance(literal, ast.body.BodySimpleLiteral):
             location = literal.literal.location
-            main = literal.literal.transform(self.library, replace)
-            assert main is not None
+            main, condition = _replace_intervals(self.library, literal.literal, fresh)
             holds = literal.update(self.library, literal=main)
         else:
             location = literal.location
-            holds = literal.update(
-                self.library,
-                **{
-                    side: guard.transform(self.library, replace) or guard
-                    for side in ("left", "right")
-                    if (guard := getattr(literal, side)) is not None
-                },
-            )
+            guards: dict[str, Any] = {}
+            for side in ("left", "right"):
+                if (guard := getattr(literal, side)) is not None:
+                    guards[side], equations = _replace_intervals(
+                        self.library, guard, fresh
+                    )
+                    condition.extend(equations)
+            holds = literal.update(self.library, **guards)
         names = {name for lit in condition for name in _variables([lit.left])}
+        known = variables | names
+        # What remains is an interval around another one.
+        terms: list[Any] = (
+            [holds.literal]
+            if isinstance(holds, ast.body.BodySimpleLiteral)
+            else [guard for guard in (holds.left, holds.right) if guard is not None]
+        )
+        is_nested = any(map(has_several_values, terms))
         if (
-            not isinstance(holds, ast.body.BodySimpleLiteral)
+            is_nested
+            or not isinstance(holds, ast.body.BodySimpleLiteral)
             or "_" in collect_variables(holds)
-            or not _variables([holds]) <= variables | names
+            or not _variables([holds]) <= known
         ):
+            values_of = [
+                *(ast.body.BodySimpleLiteral(self.library, c) for c in condition),
+                *binding,
+            ]
             main = self._add_rule(
                 location,
-                _variables([holds]) & (variables | names),
+                _variables([holds]) & known,
                 [
-                    holds,
-                    *(ast.body.BodySimpleLiteral(self.library, c) for c in condition),
-                    *binding,
+                    *(
+                        self._for_all_values(holds, known, values_of)
+                        if is_nested
+                        else [holds]
+                    ),
+                    *values_of,
                 ],
             )
+        return [
+            self._have_values(location, condition),
+            ast.body.BodyConditionalLiteral(self.library, location, main, condition),
+        ]
+
+    def _have_values(
+        self, location: Any, equations: Sequence[ast.literals.LiteralComparison]
+    ) -> ast.body.BodySimpleLiteral:
+        """Return the literal ``_ = (1..X,)`` for an equation ``Y = 1..X``."""
         # Clingo's rewriting may turn ``_ = X..Y, X > 1`` into an unsafe rule.
+        intervals = [equation.right[0].term for equation in equations]
         values = ast.terms.TermTuple(
             self.library,
             location,
             [ast.terms.ArgumentTuple(self.library, intervals)],
         )
         anonymous = ast.terms.TermVariable(self.library, location, "_", anonymous=True)
-        nonempty = make_equation(self.library, location, anonymous, values)
-        return [
-            ast.body.BodySimpleLiteral(self.library, nonempty),
-            ast.body.BodyConditionalLiteral(self.library, location, main, condition),
+        return ast.body.BodySimpleLiteral(
+            self.library, make_equation(self.library, location, anonymous, values)
+        )
+
+    def _lift_for_each_value(
+        self,
+        literal: ast.literals.Literal,
+        binding: _Body,
+        fresh: FreshVariableGenerator,
+    ) -> ast.literals.LiteralSymbolic:
+        """
+        Return an auxiliary atom that holds once for each value of a negated literal.
+
+        Clingcon adds up the elements of a sum, so that ``x : not p(1..X)`` counts ``x``
+        for each value that is not in ``p``. The literal becomes ``AUXi(X,Y)`` with the
+        rule ``AUXi(X,Y) :- Y = 1..X, not p(Y), q(X).`` If there is no value, the literal
+        holds, too, and counts once: ``AUXi(X,Y) :- Y = 0, not AUXj(X), q(X).`` with
+        ``AUXj(X) :- _ = (1..X,), q(X).`` The variable ``Y`` must not occur elsewhere in the
+        element.
+        """
+        location = literal.location
+        variables = _variables([literal])
+        main, condition = _replace_intervals(self.library, literal, fresh)
+        values = [
+            *(ast.body.BodySimpleLiteral(self.library, c) for c in condition),
+            *binding,
         ]
+        holds: ast.body.BodyLiteral
+        names = variables | _variables(equation.left for equation in condition)
+        if has_several_values(main):
+            # What remains is an interval around another one.
+            atom = self._lift_for_each_value(main, values, fresh)
+            holds = ast.body.BodySimpleLiteral(self.library, atom)
+            names |= _variables([atom])
+        else:
+            holds = ast.body.BodySimpleLiteral(self.library, main)
+            holds = negate_as_conditional(self.library, holds) or holds
+        atom = self._add_rule(location, names, [holds, *values])
+        if literal.sign == ast.literals.Sign.Single:
+            has_values = self._add_rule(
+                location, variables, [self._have_values(location, condition), *binding]
+            )
+            no_value = ast.body.BodySimpleLiteral(
+                self.library,
+                has_values.update(self.library, sign=ast.literals.Sign.Single),
+            )
+            zero = ast.terms.TermSymbolic(
+                self.library, location, symbol.Number(self.library, 0)
+            )
+            zeros = [
+                ast.body.BodySimpleLiteral(
+                    self.library,
+                    make_equation(
+                        self.library,
+                        location,
+                        ast.terms.TermVariable(self.library, location, name),
+                        zero,
+                    ),
+                )
+                for name in sorted(names - variables)
+            ]
+            self._derive(atom, [*zeros, no_value, *binding])
+        return atom
 
     def _lift_condition(
         self,
@@ -1028,21 +1157,33 @@ class ConditionLifter:
         return atom.update(self.library, sign=literal.sign)
 
     def _rewrite_condition(
-        self, condition: _Condition, body: _Body
+        self,
+        condition: _Condition,
+        body: _Body,
+        fresh: FreshVariableGenerator | None = None,
     ) -> list[ast.literals.Literal] | None:
-        """Lift the literals of a condition within the given body."""
+        """
+        Lift the literals of a condition within the given body.
+
+        The generator of variables is given if the condition is in a theory atom.
+        """
         if not any(map(self._needs_lifting, condition)):
             return None
-        return [
-            (
-                self._lift_condition(
-                    literal, [*condition[:i], *condition[i + 1 :]], body
+        result: list[ast.literals.Literal] = []
+        for i, literal in enumerate(condition):
+            others = [*condition[:i], *condition[i + 1 :]]
+            if not self._needs_lifting(literal):
+                result.append(literal)
+            elif fresh is not None and has_several_values(literal):
+                binding = (
+                    self._binding_literals(literal, others, body)
+                    if _variables([literal])
+                    else []
                 )
-                if self._needs_lifting(literal)
-                else literal
-            )
-            for i, literal in enumerate(condition)
-        ]
+                result.append(self._lift_for_each_value(literal, binding, fresh))
+            else:
+                result.append(self._lift_condition(literal, others, body))
+        return result
 
     def _rewrite_main(
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
@@ -1158,21 +1299,47 @@ class ConditionLifter:
         """Require the arithmetic terms in the main literal to be defined."""
         if node.literal.sign == ast.literals.Sign.Single:
             return []
-        terms = _partial_terms(self.library, node.literal)
-        if not terms:
+        terms, ranges = _partial_terms(self.library, node.literal)
+        if not terms and not ranges:
             return []
         anonymous = ast.terms.TermVariable(
             self.library, node.location, "_", anonymous=True
         )
-        rule_body: list[ast.body.BodyLiteral] = [
-            ast.body.BodySimpleLiteral(
+
+        def is_defined(term: Any) -> ast.body.BodySimpleLiteral:
+            return ast.body.BodySimpleLiteral(
                 self.library,
                 make_equation(self.library, node.location, term, anonymous),
             )
-            for term in terms
-        ]
-        rule_body.extend(self._binding_literals(node.literal, node.condition, body))
-        atom = self._add_rule(node.location, _variables(terms), rule_body)
+
+        binding = self._binding_literals(node.literal, node.condition, body)
+        rule_body: list[ast.body.BodyLiteral] = [*map(is_defined, terms)]
+        for term in ranges:
+            # For ``(1..2)/X`` this is ``AUXi(X,Y) : Y = 1..2`` with the rule
+            # ``AUXi(X,Y) :- Y/X = _, Y = 1..2, q(X).``
+            fresh = FreshVariableGenerator(_variables([node.literal, *binding]))
+            values: list[ast.literals.LiteralComparison] = []
+            while has_several_values(term):
+                term, equations = _replace_intervals(self.library, term, fresh)
+                values.extend(equations)
+            atom = self._add_rule(
+                node.location,
+                _variables([term]),
+                [
+                    is_defined(term),
+                    *(ast.body.BodySimpleLiteral(self.library, v) for v in values),
+                    *binding,
+                ],
+            )
+            rule_body.append(
+                ast.body.BodyConditionalLiteral(
+                    self.library, node.location, atom, values
+                )
+            )
+        rule_body.extend(binding)
+        atom = self._add_rule(
+            node.location, _variables([*terms, *ranges]), rule_body
+        ).update(self.library, sign=node.literal.sign)
         return [node.update(self.library, literal=atom)]
 
     def _rewrite_disjunction(
@@ -1217,7 +1384,11 @@ class ConditionLifter:
         ):
             element = self._move_comparison(element)
         update: dict[str, Any] = {}
-        condition = self._rewrite_condition(element.condition, body)
+        fresh = None
+        if isinstance(element, ast.theory.TheoryAtomElement):
+            assert self.statement is not None
+            fresh = FreshVariableGenerator(collect_variables(self.statement))
+        condition = self._rewrite_condition(element.condition, body, fresh)
         if condition is not None:
             update["condition"] = condition
         literal: ast.literals.Literal | None = None

@@ -16,7 +16,7 @@ from funasp.ast._rewritings.types import StatementWithBody
 from funasp.util.ast import has_several_values
 
 
-def _rewrite_body_literal(
+def negate_as_conditional(
     library: Library, literal: ast.body.BodyLiteral
 ) -> None | ast.body.BodyConditionalLiteral:
     """Rewrite a negated body literal into an equivalent conditional literal when needed."""
@@ -54,7 +54,7 @@ def rewrite_negated_body_literals(
     ):
         return statement
     new_body = transform_iterable(
-        context.lib.library, statement.body, _rewrite_body_literal
+        context.lib.library, statement.body, negate_as_conditional
     )
     if new_body is None:
         return statement
