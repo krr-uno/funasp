@@ -57,13 +57,13 @@ class TestUnnestStatement(unittest.TestCase):
                 "p :- &t { 2 * g(FUN - 1): q(X), f(X)=FUN } <= FUN2; c=FUN2."
             ),
             "&t { x: not not p(f(X)), q(f(X)) }.": (
-                "&t { x: not not p(FUN), q(FUN2), f(X)=FUN, f(X)=FUN2 }."
+                "&t { x: not not p(FUN), q(FUN), f(X)=FUN }."
             ),
             "&t { x } >= f(f(X)+c) :- q(X).": (
                 "&t { x } >= FUN3 :- q(X); f(X)=FUN; c=FUN2; f(FUN+FUN2)=FUN3."
             ),
             '&t { (c,"c",-c,FUN) } :- q(FUN).': (
-                '&t { (FUN2,"c",- FUN3,FUN) } :- q(FUN); c=FUN2; c=FUN3.'
+                '&t { (FUN2,"c",- FUN2,FUN) } :- q(FUN); c=FUN2.'
             ),
         }
         for code, expected in cases.items():
@@ -103,13 +103,13 @@ class TestUnnestStatement(unittest.TestCase):
             "#show p(f).": ["#show p(FUN): f=FUN."],
             "#show f.": ["#show FUN: f=FUN."],
             "#show a : p(f), not p(f).": [
-                "#show a: p(FUN); #false: p(FUN2), f=FUN2; f=FUN."
+                "#show a: p(FUN); #false: p(FUN); f=FUN."
             ],
             "#project p(f).": ["#project p(FUN): f=FUN."],
             "#external p(f) : q.": ["#external p(FUN): q; f=FUN."],
             "#external p. [f]": ["#external p: f=FUN. [FUN]"],
             "#heuristic p(f). [f@f,f]": [
-                "#heuristic p(FUN): f=FUN; f=FUN2; f=FUN3; f=FUN4. [FUN2@FUN4,FUN3]"
+                "#heuristic p(FUN): f=FUN. [FUN@FUN,FUN]"
             ],
             "#heuristic p : p(f). [1,true]": ["#heuristic p: p(FUN); f=FUN. [1,true]"],
             "#edge (f,2;2,1) : q.": ["#edge (FUN,2): q; f=FUN.", "#edge (2,1): q."],

@@ -154,8 +154,8 @@ class TestNegatedConditions(unittest.TestCase):
             "argument and value of an assignment": (
                 "k(f(X)) := g(f(X)) :- p(X+1) : q(Y).",
                 """
-                Fk(FUN,FUN3) :- Ff(X,FUN); Ff(X,FUN2); Fg(FUN2,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
-                MDF_k(FUN) :- MDF_g(FUN2); Ff(X,FUN); Ff(X,FUN2); p(1*X+1): q(Y); AUX1(X): q(Y).
+                Fk(FUN,FUN3) :- Ff(X,FUN); Fg(FUN,FUN3); p(1*X+1): q(Y); AUX1(X): q(Y).
+                MDF_k(FUN) :- MDF_g(FUN); Ff(X,FUN); p(1*X+1): q(Y); AUX1(X): q(Y).
                 AUX1(X) :- Ff(X,*); Ff(X,*); __A_0=1*X+1.
                 """,
                 ["k(5)=1"],

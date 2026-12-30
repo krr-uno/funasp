@@ -69,7 +69,7 @@ CASES = {
     "recursive function": (
         "f(X+1) := f(X)+1 :- f(X) < 5.",
         """
-        Ff(1*X+1,1*FUN+1) :- Ff(X,FUN); Ff(X,FUN2); FUN2<5.
+        Ff(1*X+1,1*FUN+1) :- Ff(X,FUN); FUN<5.
         MDF_f(1*X+1) :- Ff(X,FUN); FUN<5.
         """,
     ),
@@ -148,8 +148,8 @@ CASES = {
     "function in an argument with a value in the body": (
         "f(g(X)) := Y :- g(X) = Y.",
         """
-        Ff(FUN,Y) :- Fg(X,Y); Fg(X,FUN).
-        MDF_f(FUN) :- Fg(X,*); Fg(X,FUN).
+        Ff(Y,Y) :- Fg(X,Y).
+        MDF_f(Y) :- Fg(X,Y).
         """,
     ),
     "value used in a choice": (

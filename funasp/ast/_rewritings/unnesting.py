@@ -3,7 +3,8 @@ Unnesting of intensional functions over the prefixed clingo representation.
 
 A term ``f(t)`` whose signature is intensional and which occurs in a nested
 position is replaced by a fresh ``FUN`` variable, and the equality
-``f(t) = FUN`` is appended to the enclosing body or condition. The
+``f(t) = FUN`` is appended to the enclosing body or condition. Afterwards,
+equal terms get the same variable (``funasp.ast._rewritings.shared_variables``). The
 term-level logic lives in ``funasp.ast._rewritings.literals``; this module
 provides the statement-level driver over plain clingo nodes (heads are
 already prefixed atoms).
@@ -20,6 +21,7 @@ from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
     unnest_functions,
 )
+from funasp.ast._rewritings.shared_variables import share_variables
 from funasp.ast._rewritings.theory_atoms import TheoryAtomUnnester
 from funasp.util.ast import (
     FreshVariableGenerator,
@@ -63,7 +65,8 @@ class StatementUnnestTransformer:
             self.lib, self.intensional_functions, var_gen
         )
         self.definedness_literals: List[ast.body.BodyConditionalLiteral] = []
-        return self._rewrite(node, var_gen)
+        statement = self._rewrite(node, var_gen)
+        return share_variables(self.lib, statement, var_gen.used - used)
 
     def _pop_generated_body_literals(self) -> List[ast.body.BodyLiteral]:
         """Return and clear the literals that unnesting adds to the statement body."""

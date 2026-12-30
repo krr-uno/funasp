@@ -397,7 +397,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             MDF_a_2.
-            #count { 0,Ff(FUN,1): Ff(FUN,1): Fa(FUN) } = FUN2 :- Fa(FUN2).
+            #count { 0,Ff(FUN2,1): Ff(FUN2,1) } = FUN2 :- Fa(FUN2).
             MDF_f_2(FUN) :- Fa(FUN).
             :- MDF_a_2; 1 < #count { V: Fa(V) }.
             :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
@@ -458,11 +458,11 @@ class TestRewriteStatements(unittest.TestCase):
             """
             #project q(FUN): Ff(FUN).
             #project q(2).
-            #external e(FUN): Ff(FUN); Ff(FUN2). [FUN2]
+            #external e(FUN): Ff(FUN). [FUN]
             #external e(FUN): Ff(FUN). [true]
             #external e(2): Ff(FUN). [FUN]
             #external e(2). [true]
-            #heuristic a(FUN): b(FUN2); Ff(FUN); Ff(FUN2). [1,true]
+            #heuristic a(FUN): b(FUN); Ff(FUN). [1,true]
             #heuristic a(FUN): b(2); Ff(FUN). [1,true]
             #heuristic a(3): b(FUN); Ff(FUN). [1,true]
             #heuristic a(3): b(2). [1,true]
@@ -879,7 +879,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             MDF_a.
-            #count { X: Fking(FUN2,X): p(X,FUN), Fa(FUN), Fa(FUN2) }.
+            #count { X: Fking(FUN,X): p(X,FUN), Fa(FUN) }.
             MDF_king(FUN) :- Fa(FUN).
             :- MDF_a; 1 < #count { V: Fa(V) }.
             :- MDF_king(X0); 1 < #count { V: Fking(X0,V) }.
@@ -913,7 +913,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             MDF_a.
-            :~ p(X,FUN2); Fa(FUN); Fa(FUN2). [f(FUN),X]
+            :~ p(X,FUN); Fa(FUN). [f(FUN),X]
             :- MDF_a; 1 < #count { V: Fa(V) }.
             """,
         )
@@ -925,7 +925,7 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Fa(1).
             MDF_a_2.
-            :~ q(FUN2); Fa(FUN); Fa(FUN2). [FUN@1]
+            :~ q(FUN); Fa(FUN). [FUN@1]
             :- MDF_a_2; 1 < #count { V: Fa(V) }.
             """,
         )
