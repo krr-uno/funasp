@@ -46,6 +46,11 @@ A pool is treated in the same way: ``not p(1;X)`` becomes ``not AUXi(X)`` with t
 ``AUXi(X) :- p(1), p(X).`` Pools and intervals in the bounds of negated aggregates
 are treated like the ones in literals.
 
+In bodies, variables that only occur in a negated literal are local to it, as in
+``not p(X)``. For ``not p(X,1..2)``, which holds if there is no ``X`` for one of the values,
+the rule is ``AUXi :- _ = (1..2,), AUXj(Y) : Y = 1..2.`` with
+``AUXj(Y) :- p(X,Y), Y = 1..2.``
+
 A set aggregate abbreviates a ``#count`` aggregate whose tuples represent the
 literals. Clingo represents atoms by their terms and comparisons by their
 variables. To get the result of the abbreviated aggregate:
@@ -55,7 +60,12 @@ variables. To get the result of the abbreviated aggregate:
   ``X`` with an undefined ``f(X)``, for which there is no tuple.
 - ``{ f(X) != 1 : q(X) }`` stands for ``#count{ 3,X : f(X) != 1, q(X) }``. In place,
   the comparison would range over the variable for the value of ``f(X)`` instead
-  of ``X``. Hence, such comparisons are lifted even if they are not negated.
+  of ``X``. Hence, it becomes ``{ (X,) = (X,) : q(X), f(X) != 1 }``. Negated comparisons
+  are lifted instead.
+
+In a head, a comparison like ``f(X) = 1`` is a test, too. If it stayed in place, it
+would become the atom ``Ff(X,1)``, which clingo would choose. In the condition, it
+assigns nothing.
 
 Variables that the literal itself does not bind, like ``Y`` in
 ``not f(X) < Y``, are bound by adding the positive literals of the surrounding
@@ -247,7 +257,13 @@ def assigned_variables(literal: ast.body.BodyLiteral) -> set[str]:
 
 
 def global_variables(statement: ast.statements.Statement) -> set[str]:
-    """Return the variables that are not local to an aggregate or conditional literal."""
+    """
+    Return the variables that are not local to a part of the statement.
+
+    These parts are the elements of aggregates, conditional literals and negated
+    literals. The latter are conditional literals already unless they have an interval
+    or a pool.
+    """
     nodes: list[Any] = []
     literals: list[Any] = []
     # Besides the literals, this includes the tuple of a weak constraint.
@@ -272,7 +288,10 @@ def global_variables(statement: ast.statements.Statement) -> set[str]:
                 for element in literal.elements
                 if not isinstance(element, ast.head.HeadConditionalLiteral)
             )
-        elif not isinstance(literal, ast.body.BodyConditionalLiteral):
+        elif not isinstance(literal, ast.body.BodyConditionalLiteral) and not (
+            isinstance(literal, ast.body.BodySimpleLiteral)
+            and _is_negated_with_several_values(literal.literal)
+        ):
             nodes.append(literal)
     return _variables(nodes)
 
@@ -884,7 +903,9 @@ class ConditionLifter:
         anonymous variables as unsafe in the latter. Hence, for ``p(_,1..X)`` it is
         ``AUXi(Y) : Y = 1..X`` with the rule ``AUXi(Y) :- p(_,Y), Y = 1..X.`` The same
         applies to aggregates, of which only the bounds are considered. The binding
-        literals are added to that rule. The given variables are the global ones.
+        literals are added to that rule. The given variables are the global ones. For
+        others, like ``X`` in ``p(X,1..2)``, the rule is used as well, so that the literal
+        holds if there is such an ``X`` for each value.
         """
         fresh = FreshVariableGenerator(_variables([literal, *binding]))
         intervals: list[ast.terms.Term] = []
@@ -918,10 +939,12 @@ class ConditionLifter:
                     if (guard := getattr(literal, side)) is not None
                 },
             )
-        if not isinstance(
-            holds, ast.body.BodySimpleLiteral
-        ) or "_" in collect_variables(holds):
-            names = {name for lit in condition for name in _variables([lit.left])}
+        names = {name for lit in condition for name in _variables([lit.left])}
+        if (
+            not isinstance(holds, ast.body.BodySimpleLiteral)
+            or "_" in collect_variables(holds)
+            or not _variables([holds]) <= variables | names
+        ):
             main = self._add_rule(
                 location,
                 _variables([holds]) & (variables | names),
@@ -945,17 +968,23 @@ class ConditionLifter:
         ]
 
     def _lift_condition(
-        self, literal: ast.literals.Literal, condition: _Condition, body: _Body
+        self,
+        literal: ast.literals.Literal,
+        condition: _Condition,
+        body: _Body,
+        local: Iterable[str] = (),
     ) -> ast.literals.Literal:
         """
         Lift a literal of a condition or body.
 
-        There, a negated literal holds if it does for one of its values.
+        There, a negated literal holds if it does for one of its values. The ``local``
+        variables only occur in the literal: ``not p(X,1..2)`` holds if there is no ``X``
+        with ``p(X,1)`` or none with ``p(X,2)``.
         """
         if not _is_negated_with_several_values(literal):
             return self._lift(literal, condition, body)
         positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
-        variables = _variables([literal])
+        variables = _variables([literal]).difference(local)
         entries = PoolExpander(self.library).expand(positive)
         # The rules added for an interval need the binding literals themselves.
         has_interval = any(map(has_several_values, entries))
@@ -970,6 +999,14 @@ class ConditionLifter:
             simple = ast.body.BodySimpleLiteral(self.library, entry)
             if has_several_values(entry):
                 rule_body.extend(self._for_all_values(simple, variables, binding))
+            elif not _variables([entry]) <= variables:
+                # Each entry of a pool has its own local variables.
+                atom = self._add_rule(
+                    literal.location,
+                    _variables([entry]) & variables,
+                    [simple, *binding],
+                )
+                rule_body.append(ast.body.BodySimpleLiteral(self.library, atom))
             else:
                 rule_body.append(simple)
         rule_body.extend(binding)
@@ -1018,34 +1055,79 @@ class ConditionLifter:
             return self._lift(literal, condition, body)
         return None
 
-    def _rewrite_set_literal(
-        self, element: ast.aggregates.SetAggregateElement, body: _Body, in_head: bool
+    def _rewrite_head_literal(
+        self,
+        element: ast.head.HeadAggregateElement | ast.head.HeadConditionalLiteral,
+        body: _Body,
     ) -> ast.literals.Literal | None:
         """
-        Lift the main literal of a set aggregate if it is a comparison.
+        Lift the main literal of a head-aggregate element or a conditional literal.
 
-        This also applies to positive comparisons. In a head, the auxiliary atom
-        must not be chosen, so there it is doubly negated.
+        As in a condition, a negated literal holds if it does for one of its values.
+        """
+        if _is_negated_with_several_values(element.literal):
+            return self._lift_condition(element.literal, element.condition, body)
+        return self._rewrite_main(element.literal, element.condition, body)
+
+    def _rewrite_set_literal(
+        self, element: ast.aggregates.SetAggregateElement, body: _Body
+    ) -> ast.literals.Literal | None:
+        """Lift the main literal of a set aggregate if it is a negated comparison."""
+        literal = element.literal
+        if isinstance(literal, ast.literals.LiteralComparison) and (
+            self._has_function(literal) or self._needs_lifting(literal)
+        ):
+            return self._lift_condition(literal, element.condition, body)
+        return None
+
+    def _move_comparison(self, element: Any) -> Any:
+        """
+        Move a comparison over functions from the main literal to the condition.
+
+        This turns ``f(X) = 1 : q(X)`` into ``(X,) = (X,) : q(X), f(X) = 1``. Clingo counts
+        comparisons by their variables, which stay the same. In head aggregates, whose
+        elements have a tuple, the main literal becomes ``#true``.
         """
         literal = element.literal
-        if not isinstance(literal, ast.literals.LiteralComparison) or not (
-            self._has_nested_function(literal)
-            or self._needs_lifting(literal)
-            or self._is_definedness_test(literal)
+        if (
+            not isinstance(literal, ast.literals.LiteralComparison)
+            or literal.sign != ast.literals.Sign.NoSign
+            or not self._has_function(literal)
         ):
-            return None
-        lifted = self._lift_condition(literal, element.condition, body)
-        if in_head and literal.sign == ast.literals.Sign.NoSign:
-            return lifted.update(self.library, sign=ast.literals.Sign.Double)
-        return lifted
+            return element
+        main: ast.literals.Literal
+        if isinstance(element, ast.head.HeadAggregateElement):
+            main = ast.literals.LiteralBoolean(
+                self.library, literal.location, ast.literals.Sign.NoSign, True
+            )
+        else:
+            variables = ast.terms.TermTuple(
+                self.library,
+                literal.location,
+                [
+                    ast.terms.ArgumentTuple(
+                        self.library,
+                        [
+                            ast.terms.TermVariable(self.library, literal.location, name)
+                            for name in sorted(_variables([literal]))
+                        ],
+                    )
+                ],
+            )
+            main = make_equation(self.library, literal.location, variables, variables)
+        return element.update(
+            self.library, literal=main, condition=[*element.condition, literal]
+        )
 
     def _rewrite_node(self, node: Any, body: _Body) -> Any:
         """Lift the conditions of a head, a body literal or an optimize statement."""
         if isinstance(
             node, ast.body.BodySimpleLiteral
         ) and _is_negated_with_several_values(node.literal):
+            local = _variables([node.literal]) - self.global_names
             return node.update(
-                self.library, literal=self._lift_condition(node.literal, [], body)
+                self.library,
+                literal=self._lift_condition(node.literal, [], body, local),
             )
         if isinstance(node, ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral):
             if node.literal.sign != ast.literals.Sign.Double:
@@ -1065,10 +1147,7 @@ class ConditionLifter:
             | ast.statements.StatementOptimize
             | TheoryAtom,
         ):
-            in_head = isinstance(node, ast.head.HeadSetAggregate)
-            elements = [
-                self._rewrite_element(elem, body, in_head) for elem in node.elements
-            ]
+            elements = [self._rewrite_element(elem, body) for elem in node.elements]
             if any(new is not old for new, old in zip(elements, node.elements)):
                 return node.update(self.library, elements=elements)
         return node
@@ -1115,7 +1194,7 @@ class ConditionLifter:
             if not isinstance(elem, ast.head.HeadConditionalLiteral):
                 elements.append(self._rewrite_main(elem, [], body) or elem)
                 continue
-            literal = self._rewrite_main(elem.literal, elem.condition, body)
+            literal = self._rewrite_head_literal(elem, body)
             condition = self._rewrite_condition(elem.condition, body)
             elements.append(
                 elem.update(
@@ -1126,22 +1205,26 @@ class ConditionLifter:
             )
         return node.update(self.library, elements=elements)
 
-    def _rewrite_element(self, element: Any, body: _Body, in_head: bool = False) -> Any:
+    def _rewrite_element(self, element: Any, body: _Body) -> Any:
         """
         Lift the condition of an aggregate element or conditional literal.
 
         The main literals of head aggregates and the comparisons that set
-        aggregates and choices range over are lifted as well.
+        aggregates and choices range over are rewritten as well.
         """
+        if isinstance(
+            element, ast.aggregates.SetAggregateElement | ast.head.HeadAggregateElement
+        ):
+            element = self._move_comparison(element)
         update: dict[str, Any] = {}
         condition = self._rewrite_condition(element.condition, body)
         if condition is not None:
             update["condition"] = condition
         literal: ast.literals.Literal | None = None
         if isinstance(element, ast.aggregates.SetAggregateElement):
-            literal = self._rewrite_set_literal(element, body, in_head)
+            literal = self._rewrite_set_literal(element, body)
         elif isinstance(element, ast.head.HeadAggregateElement):
-            literal = self._rewrite_main(element.literal, element.condition, body)
+            literal = self._rewrite_head_literal(element, body)
         if literal is not None:
             update["literal"] = literal
         return element.update(self.library, **update) if update else element

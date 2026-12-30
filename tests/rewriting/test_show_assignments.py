@@ -97,9 +97,13 @@ class TestShowAssignments(unittest.TestCase):
         for part in [("base", ()), *steps]:
             control.ground([part])
             models.extend(str(model) for model in control.solve())
-        self.assertEqual(
-            models, ["f(0)=0", "f(0)=0 f(1)=1", "f(0)=0 f(1)=1 f(2)=2"]
-        )
+        self.assertEqual(models, ["f(0)=0", "f(0)=0 f(1)=1", "f(0)=0 f(1)=1 f(2)=2"])
+
+    def test_parameter_named_like_function(self):
+        """The name of a function is shown even if a parameter has the same name."""
+        control = self.control("#program p(f). f := 1.")
+        control.ground([("p", (Number(self.library.library, 10),))])
+        self.assertEqual([str(model) for model in control.solve()], ["f=1"])
 
     def test_function_symbols(self):
         """Models give the shown assignments as function symbols."""

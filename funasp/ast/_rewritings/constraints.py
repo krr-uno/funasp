@@ -15,10 +15,12 @@ function that is now assigned again.
 A constraint only takes effect if the program part it belongs to is grounded, and
 then it covers the atoms known at that point. Hence, every program part gets the
 constraints of the functions that it assigns, with its own auxiliary atoms. The same
-holds for the statements that show assignments (see ``show_assignments.py``).
+holds for the statements that show assignments (see ``show_assignments.py``). A program
+may name the parameters of a part differently in each ``#program`` directive. Hence,
+a directive with the right names precedes the generated statements.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Collection, Iterable, Mapping, Sequence
 
 from clingo_funasp import ast
@@ -206,8 +208,11 @@ class _Part:
     chosen: set[SymbolSignature] = field(default_factory=set)
     #: The functions for which the guarantees are useful.
     guaranteed: set[SymbolSignature] = field(default_factory=set)
-    #: The statements saying that these terms are defined.
-    guarantee_statements: list[Statement] = field(default_factory=list)
+    #: The statements saying that these terms are defined, with the names of the
+    #: parameters that they use.
+    guarantee_statements: list[tuple[Sequence[str], Statement]] = field(
+        default_factory=list
+    )
 
 
 class ProgramParts:
@@ -224,17 +229,29 @@ class ProgramParts:
         self._base = self._current = _Part("base")
         self._parts = {("base", 0): self._base}
         self._assigning: dict[SymbolSignature, list[_Part]] = {}
+        #: The parameter names of the directive that is currently in effect.
+        self._active: tuple[str, ...] = ()
+        #: The parts whose parameter names have been taken from a directive.
+        self._named: set[tuple[str, int]] = set()
+
+    def forget_parameters(self) -> None:
+        """Take the names of the parameters from the next directives."""
+        self._named.clear()
 
     def restart(self) -> None:
         """Return to the beginning of the program for a second pass."""
         self._current = self._base
+        self._active = ()
 
     def enter(self, directive: ast.statements.StatementProgram) -> None:
         """Continue with the part that a ``#program`` directive selects."""
         name, parameters = directive.name, directive.arguments
-        self._current = self._parts.setdefault(
-            (name, len(parameters)), _Part(name, parameters)
-        )
+        key = (name, len(parameters))
+        self._current = self._parts.setdefault(key, _Part(name, parameters))
+        if key not in self._named:
+            self._named.add(key)
+            self._current.parameters = parameters
+        self._active = tuple(parameters)
 
     def assign(self, functions: Iterable[SymbolSignature]) -> None:
         """Record that the current part assigns the functions."""
@@ -311,7 +328,7 @@ class ProgramParts:
 
     def add_guarantee(self, guarantee: Guarantee) -> None:
         """Record that a rule of the current part surely assigns a function."""
-        self._current.guarantees.append(guarantee)
+        self._current.guarantees.append(replace(guarantee, parameters=self._active))
 
     def add_chosen(self, function: SymbolSignature) -> None:
         """Record that a choice in the current part assigns a function."""
@@ -397,25 +414,38 @@ class ProgramParts:
                 )
                 names[function] = name
                 context.auxiliary_predicates.append(SymbolSignature(name, arity))
-            rules = [
-                _guarantee_rule(context, guarantee, names)
-                for guarantee in part.guarantees
-                if guarantee.function in needed
-            ]
+            rules: list[tuple[Sequence[str], ast.statements.StatementRule]] = []
+            for guarantee in part.guarantees:
+                if guarantee.function in needed:
+                    context.set_program_parameters(guarantee.parameters)
+                    rules.append(
+                        (
+                            guarantee.parameters,
+                            _guarantee_rule(context, guarantee, names),
+                        )
+                    )
+            context.set_program_parameters(part.parameters)
             rules.extend(
-                _definedness_constraint(context, function, names[function], False)
+                (
+                    part.parameters,
+                    _definedness_constraint(context, function, names[function], False),
+                )
                 for function in sorted(constrained)
             )
             rules.extend(
-                _definedness_constraint(
-                    context, function, part.functions[function], True
+                (
+                    part.parameters,
+                    _definedness_constraint(
+                        context, function, part.functions[function], True
+                    ),
                 )
                 for function in sorted(self._bounded(part) & tested)
             )
-            for rule in rules:
+            for parameters, rule in rules:
+                context.set_program_parameters(parameters)
                 statement = Statement(context.lib.library, rule)
                 rewrite(statement)
-                part.guarantee_statements.append(statement)
+                part.guarantee_statements.append((parameters, statement))
         context.set_program_parameters(())
 
     def _add_projected(self) -> None:
@@ -463,17 +493,23 @@ class ProgramParts:
                 for name, arity in context.auxiliary_predicates
             )
         self._add_projected()
-        current = self._current
+        current = (self._current.name, self._active)
+
+        def enter(part: _Part, parameters: Sequence[str]) -> None:
+            """Continue in the part, with the given names of its parameters."""
+            nonlocal current
+            if current != (part.name, tuple(parameters)):
+                current = (part.name, tuple(parameters))
+                result.append(
+                    ast.statements.StatementProgram(
+                        library, location, part.name, parameters
+                    )
+                )
+
         for part in self._parts.values():
             if not part.functions and not part.projected:
                 continue
-            if part is not current:
-                result.append(
-                    ast.statements.StatementProgram(
-                        library, location, part.name, part.parameters
-                    )
-                )
-                current = part
+            enter(part, part.parameters)
             result.extend(
                 _functional_constraint(context, function, name, part.parameters)
                 for function, name in sorted(part.functions.items())
@@ -482,8 +518,10 @@ class ProgramParts:
                 _functional_constraint(context, function)
                 for function in sorted(part.projected)
             )
-            for statement in part.guarantee_statements:
+            for parameters, statement in part.guarantee_statements:
+                enter(part, parameters)
                 result.extend(statement.rewritten)
+            enter(part, part.parameters)
             result.extend(
                 show_assignment(context, location, function)
                 for function in sorted(

@@ -3,6 +3,8 @@
 import textwrap
 import unittest
 
+from clingo_funasp.symbol import Number
+
 from funasp.control import Control
 from funasp.core import Library
 
@@ -241,6 +243,52 @@ class TestAssignedTerms(unittest.TestCase):
                 ":- SDF_h_step(X0,t); not Fh(X0,*).",
             ],
         )
+
+    def models(self, program: str, *parts: tuple[str, *tuple[int, ...]]) -> list[str]:
+        """Return the assignments in the answer sets after grounding the parts."""
+        library = Library()
+        control = Control(library, ["0"])
+        control.parse_string(program)
+        for name, *arguments in parts:
+            symbols = [Number(library.library, argument) for argument in arguments]
+            control.ground([(name, symbols)])
+        return [
+            " ".join(sorted(map(str, model.function_symbols(atoms=True))))
+            for model in control.solve()
+        ]
+
+    def test_renamed_parameters(self):
+        """The directives of a program part may name its parameters differently."""
+        directives = "#program step(t). {} #program step(s). {}"
+        cases = {
+            ("f(1) := t.", "g(1) := s. g(1) := s+1."): [],
+            ("f(t) := t.", "g(s) := s."): ["f(1)=1 g(1)=1"],
+            (
+                "{ h(t) := 1..2 } = 1.",
+                "k(s) := #some{1;2}. b :- k(1) = _. c :- not h(2) = _.",
+            ): [f"h(1)={x} k(1)={y}" for x in (1, 2) for y in (1, 2)],
+        }
+        for rules, expected in cases.items():
+            for end in ("", " #program base."):
+                program = directives.format(*rules) + end
+                with self.subTest(program):
+                    self.assertCountEqual(self.models(program, ("step", 1)), expected)
+        swapped = "#program p(a,b). f(a) := b. #program p(b,a). f(b) := a+1."
+        self.assertEqual(self.models(swapped, ("p", 1, 2)), [])
+
+    def test_parameters_named_like_functions(self):
+        """A parameter with the name of a function does not replace the function."""
+        cases = {
+            "f := 5. #program p(f). g(1) := 1. g(1) := 2.": [],
+            "f := 5. #program p(f). g(1) := f.": ["f=5 g(1)=5"],
+            "f := 5. #program p(f_). g(1) := f_. #program p(f). g(2) := f.": [
+                "f=5 g(1)=10 g(2)=5"
+            ],
+            "f := 5. f_ := 6. #program p(f). g(1) := f_.": ["f=5 f_=6 g(1)=6"],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertEqual(self.models(program, ("base",), ("p", 10)), expected)
 
     def test_defined_only_by_rules(self):
         """For complete programs, defined functions are bounded by the rules for them."""

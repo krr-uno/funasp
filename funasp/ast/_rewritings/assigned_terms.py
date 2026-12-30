@@ -117,7 +117,8 @@ class Guarantee:
 
     If the assigned value contains other functions, their terms are the ``values``,
     which have to be defined as well. If ``is_choice`` is true, the rule is a choice of
-    at least one value.
+    at least one value. The ``parameters`` are the names of the program parameters
+    in the rule.
     """
 
     function: SymbolSignature
@@ -126,6 +127,7 @@ class Guarantee:
     location: Any
     values: Sequence[ast.terms.TermFunction] = ()
     is_choice: bool = False
+    parameters: Sequence[str] = ()
 
 
 def parameter_terms(
