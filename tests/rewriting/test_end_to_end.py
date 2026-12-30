@@ -90,6 +90,67 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(program):
                 self.assertCountEqual(self.get_models(show + program), expected)
 
+    def test_nested_intervals(self):
+        """A negated literal holds if an interval has no value for one of the others."""
+        cases = {
+            "p(1..3). f(1):=1. ok :- not p(f(1..2)..3).": ["ok"],
+            "p(1..3). f(1..2):=1. ok :- not p(f(1..2)..3).": [""],
+            "p(1..3). ok :- not p((1/(0..1))..3).": ["ok"],
+            "p(1..3). ok :- not p((2..4)..3).": ["ok"],
+            "p(1..3). ok :- not p((2..3)..3).": [""],
+            "p(1..2). ok :- not p((2..3)..3).": ["ok"],
+            "p(1..3). ok :- not p(((1..2)..2)..3).": [""],
+            "p(1..3). ok :- not p(((1..3)..2)..3).": ["ok"],
+            "p(5,1..3). ok :- not p(X,(2..3)..3).": [""],
+            "p(5,2). p(6,3). ok :- not p(X,(2..3)..3).": [""],
+            "p(5,2). ok :- not p(X,(2..3)..3).": ["ok"],
+            "p(5,2). p(6,3). ok :- not p(_,(2..3)..3).": [""],
+            "p(5,2). ok :- not p(_,(2..3)..3).": ["ok"],
+            "q(2). p(1..3). ok :- q(X), not p((X..3)..3).": [""],
+            "q(2). p(1..2). ok :- q(X), not p((X..3)..3).": ["ok"],
+            "q(2..3). ok :- not #count{X:q(X)} = (1..2)..2.": ["ok"],
+            "q(2..3). ok :- not #count{X:q(X)} = (2..2)..2.": [""],
+            "q(1). p(1..3). ok(N) :- N = #count{ X : q(X), not p((X..2)..3) }.": [
+                "ok(0)"
+            ],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                show = "#show ok/0. #show ok/1. "
+                self.assertCountEqual(self.get_models(show + program), expected)
+
+    def test_partial_operations_in_conditional_literals(self):
+        """A conditional literal fails if an operation is undefined for a value."""
+        cases = {
+            "q(0). p(9). ok :- p((1..2)/X) : q(X).": [""],
+            "q(1). p(1..2). ok :- p((1..2)/X) : q(X).": ["ok"],
+            "q(1). p(1). ok :- p((1..2)/X) : q(X).": [""],
+            "q(1). p(1). ok :- p(1/(0..1)) : q(1).": [""],
+            "q(1). p(1..2). ok :- p(2/(1..2)) : q(1).": ["ok"],
+            "q(0). p(1..9). ok :- p((1..2)/0) : q(X).": [""],
+            "q(0). p(1..9). ok :- p((1..2)\\X+3) : q(X).": [""],
+            "q(1). p(1..9). ok :- p(6/((1..2)..3)) : q(X).": ["ok"],
+            "q(1). p(0..9). ok :- p(6/((0..2)..3)) : q(X).": [""],
+            "q(1). f(1):=0. p(0..9). ok :- p((1..2)/f(X)) : q(X).": [""],
+            "q(1). f(1):=1. p(0..9). ok :- p((1..2)/f(X)) : q(X).": ["ok"],
+            "q(1). f(1):=1. p(0..9). ok :- p(f(1..2)/X) : q(X).": [""],
+            "q(1). p(0..9). ok :- p((2..1)/X) : q(X).": ["ok"],
+            "q(a). p(0..9). ok :- p((2..1)/X) : q(X).": ["ok"],
+            "q(1). p(0..9). ok :- p((1..X)/0) : q(X).": [""],
+            "q(0). p(9). ok :- not not p((1..2)/X) : q(X).": [""],
+            "q(1). p(2). ok :- not not p(f(X)+1) : q(X). f(1) := 1 :- ok.": ["", "ok"],
+            "q(1). p(2). ok :- p(f(X)+1) : q(X). f(1) := 1 :- ok.": [""],
+            "q(1). p(1..2). ok :- not not p((1..2)/f(X)) : q(X). f(1) := 1 :- ok.": [
+                "",
+                "ok",
+            ],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertCountEqual(
+                    self.get_models("#show ok/0. " + program), expected
+                )
+
     def test_empty_some(self):
         """A function assigned by an empty ``#some`` is undefined."""
         cases = {

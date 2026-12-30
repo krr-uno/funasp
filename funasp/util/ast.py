@@ -239,6 +239,14 @@ _PARTIAL_OPERATORS = (
 )
 
 
+def is_partial_operation(term: AST) -> bool:
+    """Return whether a term is an operation that is undefined for some numbers."""
+    return (
+        isinstance(term, ast.terms.TermBinaryOperation)
+        and term.operator_type in _PARTIAL_OPERATORS
+    )
+
+
 def is_number(term: AST) -> bool:
     """Return whether a term is a number or total arithmetic over numbers."""
     if isinstance(term, ast.terms.TermSymbolic):
@@ -247,7 +255,7 @@ def is_number(term: AST) -> bool:
         return is_number(term.right)
     if isinstance(term, ast.terms.TermBinaryOperation):
         return (
-            term.operator_type not in _PARTIAL_OPERATORS
+            not is_partial_operation(term)
             and is_number(term.left)
             and is_number(term.right)
         )

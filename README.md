@@ -208,6 +208,8 @@ Variables always have a value, but functions can be undefined:
 
 - In an element with a condition, like `&sum { duration(T)*x(T) : task(T) } <= 9`, the
   elements with an undefined function are left out, as in `#sum`.
+- `&sum { x : not p(1..2) }` counts `x` once for each value that is not in `p`, as in
+  clingcon.
 - Otherwise, a constraint in a body is false and a constraint in a head is not
   imposed if a function in it is undefined, as for the comparison `duration(T) <= 9`.
 - The same holds for undefined arithmetic in the name of a variable, like `start(T+1)`

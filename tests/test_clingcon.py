@@ -40,6 +40,33 @@ EQUIVALENT = {
         "p(1..2). {q(1)}. &dom{0..3}=x. &sum{ x : p(_); 1 : q(X), p(X;2) } = y.",
         "p(1..2). {q(1)}. &dom{0..3}=x. &sum{ x : p(_); 1 : q(X), p(X;2) } = y.",
     ),
+    "negated intervals": (
+        """{p(1..2); r(2)}. q(1..2). &dom{0..2}=x.
+        &sum{ x : not p(X..2), not r(1..X), q(X) } = y.
+        a :- not &sum{ x : not p(1..2) } <= 1.""",
+        """{p(1..2); r(2)}. q(1..2). &dom{0..2}=x.
+        &sum{ x : not p(X..2), not r(1..X), q(X) } = y.
+        a :- not &sum{ x : not p(1..2) } <= 1.""",
+    ),
+    "nested negated intervals": (
+        "{p(1..3)}. &dom{0..2}=x. &sum{ x : not p((1..2)..3) } = y.",
+        "{p(1..3)}. &dom{0..2}=x. &sum{ x : not p((1..2)..3) } = y.",
+    ),
+    # The literal holds once if there is no value.
+    "negated intervals without values": (
+        "{p(3)}. q(a). q(0). &dom{0..2}=x. &sum{ x : not p(1..X), q(X); x : not p((3..4)..3) } = y.",
+        "{p(3)}. q(a). q(0). &dom{0..2}=x. &sum{ x : q(X); x : not p(3); x } = y.",
+    ),
+    "negated intervals and anonymous variables": (
+        "{p(1,1..2)}. &dom{0..2}=x. &sum{ x : not p(_,1..2) } = y.",
+        "{p(1,1..2)}. &dom{0..2}=x. &sum{ x : not p(1,1..2) } = y.",
+    ),
+    "intervals in arguments of functions": (
+        """f(1..2):=1. {p(1)}. &dom{0..2}=x.
+        &sum{ x : not p(f(1..3)) } = y. &sum{ x : not not p(f(1..3)) } = z.""",
+        """fun_f(1..2,1). {p(1)}. &dom{0..2}=x.
+        &sum{ x : not p(1), X=1..2; x } = y. &sum{ x : p(1), X=1..2 } = z.""",
+    ),
     "guard": (
         "&int{f\\0}. {f:=1..2}. &dom{0..3}=x. &sum{x} <= f.",
         "{fun_f(1..2)}1. &dom{0..3}=x. &sum{x} <= F :- fun_f(F).",
