@@ -346,6 +346,25 @@ class TestControl(unittest.TestCase):
         self.assertEqual(messages, [])
         return models
 
+    def test_fixed_bugs_of_clingo(self):
+        """The required build of clingo-funasp has fixes for wrong answer sets."""
+        cases = {
+            "arithmetic under double negation": (
+                "q(1). p(1). a(X) :- q(X), not not p(X*X). c :- not p(X*X) : q(X).",
+                ["a(1) p(1) q(1)"],
+            ),
+            "positive loop through a count constraint": (
+                """{a}. {d}. b :- not a. b :- c. c :- a, b.
+                :- #count{ 1: a; 2: not c; 3: d; 4: not a; 5: c; 6: not b } >= 3.""",
+                ["b"],
+            ),
+        }
+        for name, (program, expected_models) in cases.items():
+            with self.subTest(name):
+                self.assertCountEqual(
+                    self.get_string_models([program]), expected_models
+                )
+
     def test_constants(self):
         """Terms over constants are evaluated with the value of the constant."""
         some = "f := #some{1..n}."

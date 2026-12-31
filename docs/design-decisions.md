@@ -167,14 +167,13 @@ collisions is the responsibility of the user. Do not add a check, and do not rem
   reason, body literals that an auxiliary rule needs are copied if there is only one, and share an
   auxiliary atom only in the cases described in [CLAUDE.md](../CLAUDE.md).
 
-## Known bugs in other projects
+## Fixed bugs in other projects
 
-`funasp` requires clingo-funasp 6.0.0.post31, which has the following bug also for programs without
-functions. No workaround in `funasp` is planned.
+`funasp` requires clingo-funasp 6.0.0.post32. Earlier builds have bugs that give wrong
+answer sets, also for programs without functions. `funasp` contains no workarounds for them.
 
-- `not not p(X*X)` is never satisfied. For the same reason, clingo treats `not p(X*X)` as true in a
-  disjunctive head, while `funasp` evaluates it correctly.
-
-Until 6.0.0.post30, some programs with constraints over `#count` had extra answer sets, in which
-atoms only support each other. This was a
-[bug in clasp](https://github.com/potassco/clasp/issues/147), and post31 contains the fix.
+- Up to 6.0.0.post31, `not not p(X*X)` was never satisfied. For the same reason, clingo treated
+  `not p(X*X)` as true in a disjunctive head.
+- Up to 6.0.0.post30, some programs with constraints over `#count` had extra answer sets, in which
+  atoms only support each other. This was a
+  [bug in clasp](https://github.com/potassco/clasp/issues/147).
