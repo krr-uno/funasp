@@ -106,8 +106,9 @@ class Library:
         # clingo object and function that does (controls, programs, rewrite
         # contexts, applications and the parse functions).
         self.clingo_logger = Logger(self.handle_log_message, message_limit)
-        #: The prefixes of function predicates in the programs rewritten so far.
-        self.function_prefixes: set[str] = set()
+        #: The prefix of function predicates in the program that is being processed.
+        #: Controls that share the library can have different prefixes.
+        self.function_prefix = "F"
         self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
@@ -188,16 +189,14 @@ class Library:
 
         An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
         """
-        if str(message.location).startswith("<functional>") or any(
-            is_auxiliary_name(name, prefix) for prefix in self.function_prefixes
+        prefix = self.function_prefix
+        if str(message.location).startswith("<functional>") or is_auxiliary_name(
+            name, prefix
         ):
             return None
-        for prefix in sorted(self.function_prefixes, key=len, reverse=True):
-            if name.startswith(prefix):
-                function = f"{name[len(prefix) :]}\\{arity - 1}"
-                return message._replace(
-                    text=f"undefined intensional function {function}"
-                )
+        if name.startswith(prefix):
+            function = f"{name[len(prefix) :]}\\{arity - 1}"
+            return message._replace(text=f"undefined intensional function {function}")
         return message
 
     def __enter__(self) -> typing.Self:

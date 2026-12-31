@@ -178,6 +178,7 @@ class Control:
         specification are by default put into a program called `base` without
         arguments.
         """
+        self.library.function_prefix = self.prefix
         return self.clingo_control.ground(parts, context)
 
     def solve(
