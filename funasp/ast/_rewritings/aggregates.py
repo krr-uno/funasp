@@ -26,8 +26,11 @@ from funasp.util.ast import FreshVariableGenerator
 def rewrite_assignment_aggregates(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> ast.statements.Statement:
-    """Rewrite an aggregate assignment head into a simple head plus body aggregate."""
-    library = context.lib.library
+    """
+    Rewrite an aggregate assignment head into a simple head plus body aggregate.
+
+    Other statements pass through unchanged.
+    """
     prefix = PARSER_PREFIX
     if not isinstance(statement, ast.statements.StatementRule) or not isinstance(
         head := statement.head, ast.head.HeadAggregate
@@ -43,9 +46,8 @@ def rewrite_assignment_aggregates(
     assert left.relation == ast.literals.Relation.Equal
     assert head.right is None
 
-    name = left.term.name
-    assert len(left.term.pool) == 1, f"Terms must be unpooled {left.term}"
-    arguments = left.term.pool[0].arguments
+    (entry,) = left.term.pool
+    library = context.lib.library
 
     used_variables = collect_variables(statement)
     fresh_variable_generator = FreshVariableGenerator(used_variables)
@@ -56,8 +58,8 @@ def rewrite_assignment_aggregates(
     atom = ast.terms.TermFunction(
         library,
         head.location,
-        name,
-        [ast.terms.ArgumentTuple(library, [*arguments, fresh_variable])],
+        left.term.name,
+        [ast.terms.ArgumentTuple(library, [*entry.arguments, fresh_variable])],
     )
     new_head = ast.head.HeadSimpleLiteral(
         library,

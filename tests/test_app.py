@@ -1,4 +1,4 @@
-import subprocess, importlib.util
+import json, subprocess, importlib.util
 from os import PathLike
 from pathlib import Path
 import unittest
@@ -65,8 +65,15 @@ class TestControl(unittest.TestCase):
             if line_number == 1:
                 line_number += 1
                 models.append(line)
-            elif line_number > 1:
-                models[-1] += "\n" + line
+            elif line_number == 2 and line == "Assignment:":
+                line_number += 1
+            elif line_number == 3:
+                line_number += 1
+                # Clingo sorts numbers by value and not by their digits.
+                line = " ".join(sorted(line.split()))
+                models[-1] = f"{models[-1]}\n{line}".strip()
+            elif line_number > 1:  # pragma: no cover
+                self.fail(f"unexpected line: {line}")
         self.assertIsNotNone(result, "Expected SATISFIABLE or UNSATISFIABLE in output")
         self.assertEqual(result, "SATISFIABLE" if expected_models else "UNSATISFIABLE")
         # print(models)
@@ -121,9 +128,11 @@ class TestControl(unittest.TestCase):
         """Test app syntax error."""
         example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
 
-        # NOTE: No Error raised? app.py line:67-68
         out, err, code = self.execute_app([example_file])
-        self.assertIn("syntax error", err)
+        self.assertEqual(
+            err.count("error: expected one of ',' ';' '.' but got <eof>"), 1
+        )
+        self.assertEqual(err.count("error:"), 1)
         self.assertIn("*** ERROR: (fasp): parsing failed", err)
         self.assertEqual(code, 65)
 
@@ -143,7 +152,7 @@ class TestControl(unittest.TestCase):
 
         # NOTE: No Error raised? app.py line:67-68
         out, err, _ = self.execute_app([example_file])
-        self.assertIn("undefined intensional function a/1", err)
+        self.assertIn("undefined intensional function a\\0", err)
         self.assert_models(
             [example_file],
             [""],
@@ -184,3 +193,28 @@ class TestControl(unittest.TestCase):
 
         # Rewrites must differ
         self.assertNotEqual(rewrite_default, rewrite_custom)
+
+    def test_print_assignments(self):
+        """Assignments are printed with clingo's template for assignments."""
+        files = [TEST_EXAMPLES_PATH / "assignments.lp"]
+        cases = {
+            "default": ([], 'p\nAssignment:\nc=1 f(2)=3 f(10)=(a,"b c")\n'),
+            "prefix": (
+                ["--prefix-fun=G"],
+                'p\nAssignment:\nc=1 f(2)=3 f(10)=(a,"b c")\n',
+            ),
+            "template": (
+                ["--out-assign=Values:,__csp/2:%0 := %1"],
+                'p\nValues:\nc := 1 f(2) := 3 f(10) := (a,"b c")\n',
+            ),
+        }
+        for name, (options, expected) in cases.items():
+            with self.subTest(name):
+                output, error, _ = self.execute_app(files, options)
+                self.assertEqual(error, "")
+                self.assertIn(expected, output)
+        output, _, _ = self.execute_app(files, ["--outf=2"])
+        self.assertEqual(
+            json.loads(output)["Call"][0]["Witnesses"][0]["Value"],
+            ["p", '__csp("c",1)', "__csp(f(2),3)", '__csp(f(10),(a,"b c"))'],
+        )

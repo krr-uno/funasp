@@ -1,7 +1,5 @@
 """
-Unit tests for ``funasp.ast._rewritings.unnesting`` paths that the integrated
-pipeline cannot reach (negated body literals are converted to conditional
-literals before unnesting runs there).
+Unit tests for ``funasp.ast._rewritings.unnesting``.
 """
 
 import unittest
@@ -12,6 +10,8 @@ from clingo_funasp.core import Location, Position
 from funasp.ast import RewriteContext, parse_string
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.literals import UnnestFunctionsInLiteralsTransformer
+from funasp.ast._rewritings.negated_literals import rewrite_negated_body_literals
+from funasp.ast._rewritings.pools import expand_pools
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.ast._rewritings.unnesting import unnest_statement
 from funasp.core import Library
@@ -24,7 +24,7 @@ class TestUnnestStatement(unittest.TestCase):
         self.lib = Library()
 
     def unnest(self, code: str, intensional: set[str]) -> list[str]:
-        """Parse a program and unnest each statement directly."""
+        """Parse a program and unnest each statement after the steps it relies on."""
         context = RewriteContext(
             self.lib,
             "F",
@@ -34,7 +34,13 @@ class TestUnnestStatement(unittest.TestCase):
             },
         )
         statements = parse_string(self.lib, code)
-        return [str(unnest_statement(context, s.original)) for s in statements[1:]]
+        return [
+            str(
+                unnest_statement(context, rewrite_negated_body_literals(context, new))
+            )
+            for s in statements[1:]
+            for new in expand_pools(context, s.original)
+        ]
 
     def test_negated_body_literal(self):
         """A negated body literal with an intensional function becomes conditional."""
@@ -43,19 +49,26 @@ class TestUnnestStatement(unittest.TestCase):
             ["p(X) :- q(X); #false: r(FUN), f(X)=FUN."],
         )
 
-    def test_negated_body_literal_no_change(self):
-        """A negated body literal without intensional functions is unchanged."""
-        self.assertEqual(
-            self.unnest("p(X) :- q(X); not r(X).", {"f/1"}),
-            ["p(X) :- q(X); not r(X)."],
-        )
-
-    def test_theory_atom_no_change(self):
-        """Theory atoms are not unnested."""
-        self.assertEqual(
-            self.unnest("p(X) :- q(X); &t { f(X) }.", {"f/1"}),
-            ["p(X) :- q(X); &t { f(X) }."],
-        )
+    def test_theory_atoms(self):
+        """Functions in theory atoms are evaluated in the condition or the body."""
+        cases = {
+            "&t { f(X); g(X) } :- q(X).": "&t { FUN; g(X) } :- q(X); f(X)=FUN.",
+            "p :- &t { 2*g(f(X)-1): q(X) } <= c.": (
+                "p :- &t { 2 * g(FUN - 1): q(X), f(X)=FUN } <= FUN2; c=FUN2."
+            ),
+            "&t { x: not not p(f(X)), q(f(X)) }.": (
+                "&t { x: not not p(FUN), q(FUN), f(X)=FUN }."
+            ),
+            "&t { x } >= f(f(X)+c) :- q(X).": (
+                "&t { x } >= FUN3 :- q(X); f(X)=FUN; c=FUN2; f(FUN+FUN2)=FUN3."
+            ),
+            '&t { (c,"c",-c,FUN) } :- q(FUN).': (
+                '&t { (FUN2,"c",- FUN2,FUN) } :- q(FUN); c=FUN2.'
+            ),
+        }
+        for code, expected in cases.items():
+            with self.subTest(code):
+                self.assertEqual(self.unnest(code, {"f/1", "c/0"}), [expected])
 
     def test_unchanged_statements_are_identical(self):
         """Statements without intensional functions are returned as is."""
@@ -71,13 +84,39 @@ class TestUnnestStatement(unittest.TestCase):
             { r(X): q(X) } :- a.
             #minimize { X: q(X) }.
             :~ q(X). [X]
+            #show r(X) : q(X).
+            #project q(X) : q(X).
+            #external s(X) : q(X). [true]
+            #heuristic q(X) : q(X). [X@1,true]
+            #edge (X,1) : q(X).
+            &t { g(X)+1: q(X); g } <= g :- &t { X } > 1, q(X).
             """,
         )
         for statement in statements[1:]:
             with self.subTest(statement=str(statement.original)):
-                self.assertIs(
-                    unnest_statement(context, statement.original), statement.original
-                )
+                new = unnest_statement(context, statement.original)
+                self.assertIs(new, statement.original)
+
+    def test_directives(self):
+        """Functions in the terms and bodies of directives are unnested."""
+        cases = {
+            "#show p(f).": ["#show p(FUN): f=FUN."],
+            "#show f.": ["#show FUN: f=FUN."],
+            "#show a : p(f), not p(f).": [
+                "#show a: p(FUN); #false: p(FUN); f=FUN."
+            ],
+            "#project p(f).": ["#project p(FUN): f=FUN."],
+            "#external p(f) : q.": ["#external p(FUN): q; f=FUN."],
+            "#external p. [f]": ["#external p: f=FUN. [FUN]"],
+            "#heuristic p(f). [f@f,f]": [
+                "#heuristic p(FUN): f=FUN. [FUN@FUN,FUN]"
+            ],
+            "#heuristic p : p(f). [1,true]": ["#heuristic p: p(FUN); f=FUN. [1,true]"],
+            "#edge (f,2;2,1) : q.": ["#edge (FUN,2): q; f=FUN.", "#edge (2,1): q."],
+        }
+        for code, expected in cases.items():
+            with self.subTest(code):
+                self.assertEqual(self.unnest(code, {"f/0"}), expected)
 
     def test_symbolic_function(self):
         """An intensional function nested in a symbolic term is unnested.
@@ -242,9 +281,14 @@ class TestUnnestStatement(unittest.TestCase):
             "visited(next(start))",
             ["next/1", "start/0"],
             "visited(FUN2)",
-            expected_unnested_functions=["start=FUN", "next(FUN)=FUN2" ],
+            expected_unnested_functions=["start=FUN", "next(FUN)=FUN2"],
         )
 
     def test_comparison_with_pool(self):
         """Test symbolic literal1."""
-        self.assertEqualUnnestingLiteral("a(1;2,3) = a(4;5,6)", ["a/2"], "a(1;2,3) = FUN", expected_unnested_functions=["a(4;5,6)=FUN"])
+        self.assertEqualUnnestingLiteral(
+            "a(1;2,3) = a(4;5,6)",
+            ["a/2"],
+            "a(1;2,3) = FUN",
+            expected_unnested_functions=["a(4;5,6)=FUN"],
+        )

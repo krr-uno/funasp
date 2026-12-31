@@ -7,9 +7,9 @@ Currently this hosts :class:`Library`, a wrapper around the clingo
 carries the ``processing_statement`` text used in error reports.
 """
 
+import re
 import typing
 
-from clingo_funasp import ast
 from clingo_funasp.core import Library as ClingoLibrary
 from clingo_funasp.core import Logger, Message, MessageCode, Note
 
@@ -25,9 +25,36 @@ _PREFIXES = {
 }
 
 
-def is_auxiliary_name(name: str) -> bool:
-    """Return whether a predicate name was generated for an auxiliary predicate."""
-    return name.startswith(AUXILIARY_PREFIX) and name[len(AUXILIARY_PREFIX) :].isdigit()
+def maybe_defined_name(function: str, prefix: str) -> str:
+    """
+    Return the name of the auxiliary predicate for the terms of a function that may be defined.
+
+    It is ``MDF_f`` for a function ``f`` and the prefix ``F``. It differs from the names
+    of all prefixed functions, since an uppercase letter cannot start a function name.
+    """
+    return f"MD{prefix}_{function}"
+
+
+def surely_defined_name(function: str, prefix: str) -> str:
+    """
+    Return the name of the auxiliary predicate for terms that are surely defined.
+
+    It is ``SDF_f`` for a function ``f`` and the prefix ``F``.
+    """
+    return f"SD{prefix}_{function}"
+
+
+def is_auxiliary_name(name: str, prefix: str) -> bool:
+    """
+    Return whether a predicate name was generated for an auxiliary predicate.
+
+    The ``prefix`` is the one of function predicates.
+    """
+    if name.startswith(AUXILIARY_PREFIX):
+        return name[len(AUXILIARY_PREFIX) :].isdigit()
+    return name.startswith(
+        (maybe_defined_name("", prefix), surely_defined_name("", prefix))
+    )
 
 
 def format_message(message: Message) -> str:
@@ -65,8 +92,8 @@ class Library:
         message_limit: int = 25,
     ) -> None:
         """Initialize the clingo library wrapper and its message handling state."""
+        #: The errors reported so far, without other messages.
         self.error_messages: list[Message] = []
-        self.last_error_reported = 0
         self.shared = shared
         self.slotted = slotted
         self.logger = logger
@@ -79,10 +106,12 @@ class Library:
         # clingo object and function that does (controls, programs, rewrite
         # contexts, applications and the parse functions).
         self.clingo_logger = Logger(self.handle_log_message, message_limit)
-        self.original_statements: dict[str, list[ast.statements.Statement]] = {}
+        #: The prefixes of function predicates in the programs rewritten so far.
+        self.function_prefixes: set[str] = set()
         self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
+        self._part_names: set[tuple[str, int]] = set()
 
     def fresh_auxiliary_name(self) -> str:
         """
@@ -94,6 +123,21 @@ class Library:
         self._auxiliary_count += 1
         return f"{AUXILIARY_PREFIX}{self._auxiliary_count}"
 
+    def fresh_part_name(self, name: str, arity: int, part: str) -> str:
+        """
+        Return a new name for an auxiliary predicate that belongs to a program part.
+
+        The given name is followed by the one of the part, unless this is ``base``. A
+        number follows if a predicate with this name and ``arity`` exists.
+        """
+        base = name if part == "base" else f"{name}_{part}"
+        name, count = base, 1
+        while (name, arity) in self._part_names:
+            count += 1
+            name = f"{base}_{count}"
+        self._part_names.add((name, arity))
+        return name
+
     def processing_statement(self, statement: str) -> None:
         """Set the currently processing statement for more informative logging."""
         self._processing_statement = statement
@@ -102,15 +146,10 @@ class Library:
         """Clear the currently processing statement."""
         self._processing_statement = None
 
-    # def add_original_statement(self, statement: ast.statements.Statement) -> None:
-    #     file = statement.location.begin.file
-    #     if file not in self.original_statements:
-    #         self.original_statements[file] = []
-    #     self.original_statements[file].append(statement)
-
     def handle_log_message(self, message: Message) -> None:
         """Capture, normalize, and optionally forward messages emitted by clingo."""
-        self.error_messages.append(message)
+        if message.code == MessageCode.Error:
+            self.error_messages.append(message)
         new_message = self.normalize_log_message(message)
         if (
             new_message
@@ -137,14 +176,28 @@ class Library:
                 text=f"operation undefined in:\n  {statement}",
                 notes=(note, *message.notes),
             )
-        if message.text.startswith("undefined predicate F"):
-            if str(message.location) == "<functional>:0:0-0":
-                return None
-            return message._replace(
-                text=message.text.replace(
-                    "undefined predicate F", "undefined intensional function "
+        if match := re.fullmatch(r"undefined predicate (\S+)/(\d+)", message.text):
+            return self._normalize_undefined_predicate(message, match[1], int(match[2]))
+        return message
+
+    def _normalize_undefined_predicate(
+        self, message: Message, name: str, arity: int
+    ) -> Message | None:
+        """
+        Report undefined functions as such and drop messages about generated atoms.
+
+        An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
+        """
+        if str(message.location).startswith("<functional>") or any(
+            is_auxiliary_name(name, prefix) for prefix in self.function_prefixes
+        ):
+            return None
+        for prefix in sorted(self.function_prefixes, key=len, reverse=True):
+            if name.startswith(prefix):
+                function = f"{name[len(prefix) :]}\\{arity - 1}"
+                return message._replace(
+                    text=f"undefined intensional function {function}"
                 )
-            )
         return message
 
     def __enter__(self) -> typing.Self:

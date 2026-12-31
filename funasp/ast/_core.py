@@ -68,7 +68,7 @@ class Statement:
                 new_rewritten.append(result)
             else:
                 new_rewritten.extend(result)
-            self.rewritten = new_rewritten
+        self.rewritten = new_rewritten
 
 
 def transform_iterable[T, R](
@@ -268,7 +268,8 @@ def _ast_to_str(statement: ast.statements.Statement) -> str:
     if isinstance(statement, ast.statements.StatementShowSignature):
         if statement.name.startswith(PARSER_PREFIX):
             name = statement.name[len(PARSER_PREFIX) :]
-            return f"#show {name}\\{statement.arity - 1}."
+            value = "" if statement.value else " [false]"
+            return f"#show {name}\\{statement.arity - 1}.{value}"
         return str(statement)
     if not isinstance(statement, ast.statements.StatementRule):
         return str(statement)

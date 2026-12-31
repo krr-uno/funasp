@@ -4,7 +4,7 @@ from clingo_funasp import solve
 from clingo_funasp.symbol import Symbol, SymbolType
 
 from funasp.core import is_auxiliary_name
-from funasp.symbol import FunctionSymbol
+from funasp.symbol import FunctionSymbol, is_assignment, is_cost
 
 
 class Model:
@@ -39,7 +39,8 @@ class Model:
         """
         Return the list of atoms, terms, or CSP assignments in the model.
 
-        Function atoms and auxiliary atoms added by the rewriting are left out.
+        Function atoms, auxiliary atoms added by the rewriting, and the values of
+        variables and the cost added by clingcon are left out.
 
         Parameters
         ----------
@@ -51,9 +52,6 @@ class Model:
             Select all atoms and terms as outputted by clingo.
         theory
             Select atoms added with `Model.extend`.
-        complement
-            Return the complement of the answer set w.r.t. to the atoms known
-            to the grounder.
 
         Returns
         -------
@@ -64,7 +62,10 @@ class Model:
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type != SymbolType.Function
             or not (
-                symbol.name.startswith(self.prefix) or is_auxiliary_name(symbol.name)
+                symbol.name.startswith(self.prefix)
+                or is_auxiliary_name(symbol.name, self.prefix)
+                or is_assignment(symbol)
+                or is_cost(symbol)
             )
         ]
 
@@ -75,13 +76,21 @@ class Model:
         terms: bool = False,
         theory: bool = False,
     ) -> Sequence[FunctionSymbol]:
-        """Return the shown function assignments extracted from the underlying model."""
+        """
+        Return the shown function assignments extracted from the underlying model.
+
+        With ``shown`` or ``theory``, this includes the variables of clingcon.
+        """
         return [
-            FunctionSymbol.from_symbol(symbol)
+            (
+                FunctionSymbol.from_assignment(symbol)
+                if is_assignment(symbol)
+                else FunctionSymbol.from_symbol(symbol, len(self.prefix))
+            )
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
-            and symbol.name.startswith(self.prefix)
-            and not is_auxiliary_name(symbol.name)
+            and (symbol.name.startswith(self.prefix) or is_assignment(symbol))
+            and not is_auxiliary_name(symbol.name, self.prefix)
         ]
 
     def to_str(self, *, ordered: bool = False) -> str:

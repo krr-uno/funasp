@@ -18,7 +18,6 @@ appear are:
 from clingo_funasp import ast
 
 from funasp.ast import PARSER_PREFIX
-from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import AST
 
@@ -49,10 +48,10 @@ class _VariableCollector:
 
     def _collect_vars(self, node: AST) -> None:
         """Recursively collect variables from the given AST subtree."""
-        if isinstance(node, ast.terms.TermVariable):
+        if isinstance(node, ast.terms.TermVariable | ast.theory.TheoryTermVariable):
             self.used.add(node.name)
             return
-        if isinstance(node, ast.terms.TermSymbolic):
+        if isinstance(node, ast.terms.TermSymbolic | ast.theory.TheoryTermSymbolic):
             return
         node.visit(self._collect_vars)
 
@@ -73,7 +72,7 @@ def _signatures_from_literal(
 
 
 def collect_intensional_function_signatures(
-    context: RewriteContext, statement: ast.statements.Statement
+    statement: ast.statements.Statement,
 ) -> set[SymbolSignature]:
     """
     Collect the intensional function signatures declared by a statement head.
@@ -89,3 +88,15 @@ def collect_intensional_function_signatures(
         for element in head.elements:
             signatures |= _signatures_from_literal(prefix, element.literal)
     return signatures
+
+
+def has_conditional_head(statement: ast.statements.Statement) -> bool:
+    """Return whether the head of a statement has a conditional literal."""
+    return (
+        isinstance(statement, ast.statements.StatementRule)
+        and isinstance(statement.head, ast.head.HeadDisjunction)
+        and any(
+            isinstance(element, ast.head.HeadConditionalLiteral)
+            for element in statement.head.elements
+        )
+    )

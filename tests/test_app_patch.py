@@ -3,11 +3,12 @@ from pathlib import Path
 import sys
 import unittest
 import io, contextlib
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 
-from funasp.app import FaspApp, main
+from funasp.app import fasp_main, main
 from funasp.control import Control
+from funasp.core import Library
 
 from tests.examples import EXAMPLES
 
@@ -15,21 +16,13 @@ TEST_EXAMPLES_PATH = Path(__file__).parent / "examples"
 
 APP_NAME = "funasp"
 
-FaspAppMock = MagicMock(spec=FaspApp)
-# FaspAppMock.prefix = "F"
-FaspAppMock._control = MagicMock(spec=Control)
-FaspAppMock._control.prefix = "F"
-FaspAppMock._control.print_model = lambda model, default_printer: Control.print_model(
-    FaspAppMock._control, model, default_printer
-)
-
 
 def control_main_patch(self):
     """Control main patch."""
     self.ground()
     for i, model in enumerate(self.solve()):
         sys.stdout.write(f"Answer {i + 1}:\n")
-        FaspApp.print_model(FaspAppMock, model.clingo_model, lambda: None)
+        self.print_model(model.clingo_model, lambda: None)
     if self._result is not None:
         if self._result.satisfiable:
             sys.stdout.write("SATISFIABLE\n")
@@ -169,9 +162,21 @@ class TestControl(unittest.TestCase):
         """Test app syntax error."""
         example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
 
-        # NOTE: No Error raised? app.py line:67-68
-        out, err = self.execute_app([example_file])
-        self.assertIn("syntax error", err)
+        with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                main([str(example_file)])
+        self.assertEqual(
+            err.getvalue().count("error: expected one of ',' ';' '.' but got <eof>"), 1
+        )
+        self.assertEqual(err.getvalue().count("error:"), 1)
+
+    def test_app_syntax_error_without_logger(self):
+        """Errors are printed if the library does not report messages."""
+        example_file = TEST_EXAMPLES_PATH / "syntax_error.lp"
+        with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                fasp_main(Library(), [str(example_file)])
+        self.assertEqual(err.getvalue().count("error: syntax error"), 1)
 
     def test_app_unsafe(self):
         """Test app unsafe."""
@@ -187,7 +192,7 @@ class TestControl(unittest.TestCase):
 
         # NOTE: No Error raised? app.py line:67-68
         out, err = self.execute_app([example_file])
-        self.assertIn("undefined intensional function a/1", err)
+        self.assertIn("undefined intensional function a\\0", err)
         self.assert_models(
             [example_file],
             [""],
