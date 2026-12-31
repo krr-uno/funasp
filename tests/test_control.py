@@ -346,6 +346,28 @@ class TestControl(unittest.TestCase):
         self.assertEqual(messages, [])
         return models
 
+    def test_messages_with_several_prefixes(self):
+        """Messages use the prefix of their control if several share a library."""
+        cases = [
+            # The prefixed name ``Funit`` also starts with the prefix ``Fun``.
+            ("Fun", "#show unit\\1.", "undefined intensional function unit\\1"),
+            # The predicate name starts with the prefix of the other control.
+            ("p", "a :- person(1).", "undefined predicate person/1"),
+        ]
+        for other_prefix, program, expected in cases:
+            with self.subTest(program):
+                messages: list[str] = []
+                library = Library(logger=lambda _, message: messages.append(message))
+                control = Control(library)
+                control.parse_string(program)
+                other = Control(library, prefix=other_prefix)
+                other.parse_string("f := 1.")
+                other.ground()
+                self.assertEqual(messages, [])
+                control.ground()
+                (message,) = messages
+                self.assertTrue(message.endswith(f"info: {expected}"), message)
+
     def test_fixed_bugs_of_clingo(self):
         """The required build of clingo-funasp has fixes for wrong answer sets."""
         cases = {
