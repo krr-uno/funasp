@@ -26,7 +26,7 @@ must start with a lowercase letter (as ordinary functions do). The language is d
 
 Programs without such functions work as in clingo, with few exceptions that concern
 [negated literals](#functions-in-rule-bodies). The file
-[docs/design-decisions.md](docs/design-decisions.md) lists the behaviour that was chosen on
+[docs/design-decisions.md](https://github.com/krr-uno/funasp/blob/main/docs/design-decisions.md) lists the behaviour that was chosen on
 purpose but may be unexpected, including the differences from clingo.
 
 ### Assignment rules
@@ -250,8 +250,8 @@ outside of constraints: write `&sum { start(a) } < start(b)` and not
 `start(a) < start(b)`. As in clingcon, conditions in `&dom`, `&nsum`, `&distinct`, and
 `&disjoint` must not depend on the solution, so functions defined by choices cannot
 be used in elements with conditions there. See
-[scheduling.lp](examples/constraints/scheduling.lp) for a complete example. The folder
-[examples/constraints](examples/constraints) has more, some of them adapted from
+[scheduling.lp](https://github.com/krr-uno/funasp/blob/main/examples/constraints/scheduling.lp) for a complete example. The folder
+[examples/constraints](https://github.com/krr-uno/funasp/tree/main/examples/constraints) has more, some of them adapted from
 clingcon.
 
 The version of clingcon for clingo 6 is only available on TestPyPI. Install it
