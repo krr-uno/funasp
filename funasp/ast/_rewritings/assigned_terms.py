@@ -111,9 +111,9 @@ class MaybeDefinedPredicates(Protocol):
         """Return the auxiliary predicate for a function assigned in the current part."""
 
     def derive_from(
-        self, function: SymbolSignature, others: Sequence[SymbolSignature]
+        self, functions: Iterable[SymbolSignature], others: Sequence[SymbolSignature]
     ) -> list[str] | None:
-        """Return the predicates from which the one of the function can be derived."""
+        """Return the predicates from which the ones of the functions can be derived."""
 
     def add_guarantee(self, guarantee: "Guarantee") -> None:
         """Record that a rule of the current part surely assigns a function."""
@@ -223,7 +223,7 @@ def _definedness_literals(
     location = value.location
     names = None
     if not has_several_values(value):
-        names = parts.derive_from(function, [*map(term_signature, terms)])
+        names = parts.derive_from([function], [*map(term_signature, terms)])
     if names is None:
         anonymous = ast.terms.TermVariable(library, location, "_", anonymous=True)
         equation = make_equation(library, location, value, anonymous)
@@ -646,12 +646,9 @@ def _weaker_body(
         entry for entry in replaced if any(entry[1] is other for other in connected)
     ]
     signatures = [term_signature(term) for term, _ in replaced]
-    names: list[str] | None = None
-    for function in dict.fromkeys(entry.function for entry in assignments):
-        names = parts.derive_from(function, signatures)
-        if names is None:
-            return None
-    assert names is not None
+    names = parts.derive_from({entry.function for entry in assignments}, signatures)
+    if names is None:
+        return None
     result = [atom(name, term) for name, (term, _) in zip(names, replaced)]
     result.extend(
         literal

@@ -368,6 +368,46 @@ class TestControl(unittest.TestCase):
                 (message,) = messages
                 self.assertTrue(message.endswith(f"info: {expected}"), message)
 
+    def test_messages_of_main(self):
+        """The function ``main`` uses the prefix of its control, too."""
+        messages: list[str] = []
+        library = Library(logger=lambda _, message: messages.append(message))
+        control = Control(library)
+        control.parse_string("#show unit\\1.")
+        other = Control(library, prefix="Fun")
+        other.parse_string("f := 1.")
+        other.ground()
+        control.main()
+        (message,) = messages
+        self.assertTrue(
+            message.endswith("info: undefined intensional function unit\\1"), message
+        )
+
+    def test_predicates_with_prefix(self):
+        """Predicates whose names start with the prefix are not taken for functions."""
+        control = Control(Library(), ["0"], prefix="p")
+        control.parse_string("p. pa. p(1). -p(2). -pa(1). f(1) := 2.")
+        control.ground()
+        models = [
+            (
+                sorted(map(str, model.predicate_symbols(atoms=True))),
+                list(map(str, model.function_symbols(atoms=True))),
+                str(model).count("f(1)=2"),
+            )
+            for model in control.solve()
+        ]
+        atoms = ["-p(2)", "-pa(1)", "p", "p(1)", "pa"]
+        self.assertEqual(models, [(atoms, ["f(1)=2"], 1)])
+
+    def test_atoms_and_terms_of_functions(self):
+        """Functions represented by an atom and a shown term are listed once."""
+        control = Control(Library(), ["0"], show_assignments=True)
+        control.parse_string("#const c=1. c := 2. f(1,a) := 1. f(2,a) := 1.")
+        control.ground()
+        for model in control.solve():
+            symbols = model.function_symbols(atoms=True, terms=True)
+            self.assertCountEqual(map(str, symbols), ["c=2", "f(1,a)=1", "f(2,a)=1"])
+
     def test_fixed_bugs_of_clingo(self):
         """The required build of clingo-funasp has fixes for wrong answer sets."""
         cases = {

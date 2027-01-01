@@ -58,7 +58,6 @@ CLINGCON_ATOMS = {
         "disjoint",
         "distinct",
         "dom",
-        "heuristic",
         "maximize",
         "minimize",
         "nsum",

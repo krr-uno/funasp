@@ -28,7 +28,6 @@ from funasp.util.ast import (
     RewritingException,
     SemanticError,
     is_test_for_value,
-    make_equation,
 )
 from funasp.util.iterables import map_none
 

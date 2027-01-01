@@ -218,6 +218,18 @@ class TestAssignedTerms(unittest.TestCase):
                     lines[1:end], textwrap.dedent(expected).strip().splitlines()
                 )
 
+    def test_rejected_derivation(self):
+        """A rule whose auxiliary atoms use its body adds no dependency for later rules."""
+        control = Control(Library())
+        control.parse_string("""
+            { h(1) := 1..2 }.
+            { f(X) := 1; h(X) := 2 } :- h(X) = Y, Y > 0.
+            h(X) := f(X).
+            """)
+        lines = control.get_rewritten_program().splitlines()
+        self.assertIn("MDF_h(X) :- MDF_f(X).", lines)
+        self.assertNotIn("MDF_f(X) :- MDF_h(X).", lines)
+
     def test_unique_values(self):
         """A second value for a term assigned by the rule is a contradiction."""
         for name, (rule, _) in CASES.items():

@@ -109,7 +109,6 @@ class Library:
         #: The prefix of function predicates in the program that is being processed.
         #: Controls that share the library can have different prefixes.
         self.function_prefix = "F"
-        self.ignore_info = False
         self._processing_statement: str | None = None
         self._auxiliary_count = 0
         self._part_names: set[tuple[str, int]] = set()
@@ -152,15 +151,7 @@ class Library:
         if message.code == MessageCode.Error:
             self.error_messages.append(message)
         new_message = self.normalize_log_message(message)
-        if (
-            new_message
-            and self.logger is not None
-            and (
-                not self.ignore_info
-                or message.code
-                not in {MessageCode.Info, MessageCode.OperationUndefined}
-            )
-        ):  # pragma: no cover
+        if new_message and self.logger is not None:
             self.logger(message.code, format_message(new_message))
 
     def normalize_log_message(self, message: Message) -> Message | None:
@@ -187,14 +178,15 @@ class Library:
         """
         Report undefined functions as such and drop messages about generated atoms.
 
-        An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``.
+        An atom ``Ff(t,v)`` has one argument more than the function ``f(t)``. Names like
+        ``p/1`` and ``pa/0`` belong to predicates, even if the prefix is ``p``.
         """
         prefix = self.function_prefix
         if str(message.location).startswith("<functional>") or is_auxiliary_name(
             name, prefix
         ):
             return None
-        if name.startswith(prefix):
+        if name.startswith(prefix) and len(name) > len(prefix) and arity > 0:
             function = f"{name[len(prefix) :]}\\{arity - 1}"
             return message._replace(text=f"undefined intensional function {function}")
         return message

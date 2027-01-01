@@ -284,17 +284,22 @@ class ProgramParts:
         return name
 
     def derive_from(
-        self, function: SymbolSignature, others: Sequence[SymbolSignature]
+        self, functions: Iterable[SymbolSignature], others: Sequence[SymbolSignature]
     ) -> list[str] | None:
         """
-        Return the auxiliary predicates from which the one of a function can be derived.
+        Return the auxiliary predicates from which those of functions can be derived.
 
-        The current part assigns values to ``function`` that contain the ``others``. The
-        result is ``None`` if the auxiliary atoms of some of them do not cover all their
+        A rule of the current part assigns values that depend on the ``others`` to the
+        ``functions``. The result is ``None``, and no dependency is recorded, if the auxiliary atoms of some of them do not cover all their
         terms, because they are assigned in several parts, for each value of a parameter,
         or outside of the program. Recursive functions are excluded as well: since the
         auxiliary atoms ignore the values, there could be infinitely many.
         """
+        functions = set(functions)
+        # None of the others may depend on the functions.
+        excluded = functions | {
+            dependent.function for dependent in self._dependents(functions)
+        }
         names: list[str] = []
         for other in others:
             parts = self._assigning.get(other, [])
@@ -302,18 +307,17 @@ class ProgramParts:
                 len(parts) != 1
                 or parts[0].parameters
                 or other in self._context.declared_functions
-                or any(
-                    dependent.function == other
-                    for dependent in self._dependents([function])
-                )
-                or other == function
+                or other in excluded
             ):
                 return None
             names.append(self._maybe_defined_name(parts[0], other))
         part = self._current
-        dependent = Dependent(function, part.name, tuple(part.parameters))
+        dependents = {
+            Dependent(function, part.name, tuple(part.parameters))
+            for function in functions
+        }
         for other in others:
-            self._context.dependents.setdefault(other, set()).add(dependent)
+            self._context.dependents.setdefault(other, set()).update(dependents)
         return names
 
     def _dependents(self, functions: Iterable[SymbolSignature]) -> set[Dependent]:

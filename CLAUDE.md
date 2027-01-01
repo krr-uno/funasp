@@ -21,7 +21,7 @@ The main reference for the language is the [paper](https://arxiv.org/abs/2612.08
 
 - **Undefined terms:** `not l` is true if `l` has an undefined function or undefined arithmetic, including empty intervals (`not p(1..0)`) and the bounds of negated aggregates. Clingo differs.
 - **Negated intervals and pools:** `not p(1..2)` holds if some value is not in `p`. Never copy a rule once per value.
-- **Local variables:** `s :- not p(X).` is safe, unlike in clingo. In contrast, `c :- not &sum{ a(X+1) } <= 3.` is unsafe.
+- **Local variables:** `s :- not p(X).` is safe, unlike in clingo. In `s :- not p(X), not q(X).`, each literal has its own `X`. In contrast, `c :- not &sum{ a(X+1) } <= 3.` is unsafe.
 - **Negated atoms in heads:** `not not p(f).` means `:- not p(f).`, so `f` must be defined. This also covers undefined arithmetic, unlike in clingo.
 - **Comparisons in heads:** `f = 1.` is only imposed if `f` is defined, and never assigns a value. `f = _.` requires `f` to be defined. In choices and head aggregates, comparisons with undefined functions are false.
 - **Disjunctions:** intensional functions are rejected there.

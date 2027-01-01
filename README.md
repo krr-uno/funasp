@@ -115,11 +115,12 @@ case in the conditions of aggregates, choices and conditional literals:
 n := #count{ X : person(X), not rich(father(X)) }.      % counts X without a father too
 ```
 
-In a body, a variable that only occurs in a negated literal is local to it. Clingo
+In a body, a variable that only occurs in negated literals is local to each of them. Clingo
 rejects such variables as unsafe:
 
 ```prolog
 free(X) :- room(X), not booked(X,Y).                    % there is no Y with booked(X,Y)
+idle :- not booked(X,Y), not cleaned(X).                % nothing is booked, nothing is cleaned
 ```
 
 Arithmetic operations are partial functions, too: `not p(X+1)` holds if `X` is not
@@ -252,7 +253,9 @@ options of clingcon are available (`funasp --help=3`). The values cannot be used
 outside of constraints: write `&sum { start(a) } < start(b)` and not
 `start(a) < start(b)`. As in clingcon, conditions in `&dom`, `&nsum`, `&distinct`, and
 `&disjoint` must not depend on the solution, so functions defined by choices cannot
-be used in elements with conditions there. See
+be used in elements with conditions there. They cannot be used in `&show` at all, also
+without a condition: `&show { x(f) }.` fails for `{ f := 1..2 }.` The right side of `&dom`
+has to be the name of a variable and not a function that rules assign. See
 [scheduling.lp](https://github.com/krr-uno/funasp/blob/main/examples/constraints/scheduling.lp) for a complete example. The folder
 [examples/constraints](https://github.com/krr-uno/funasp/tree/main/examples/constraints) has more, some of them adapted from
 clingcon.

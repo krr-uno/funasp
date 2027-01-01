@@ -124,6 +124,23 @@ class TestLogger(unittest.TestCase):
             ],
         )
 
+    def test_undefined_predicate_with_prefix(self):
+        """Atoms that cannot represent a function are reported as predicates."""
+        messages = []
+        library = Library(logger=lambda _, message: messages.append(message))
+        control = Control(library, prefix="p")
+        control.parse_string("a :- p, pa, p(1). #show f\\0.")
+        control.ground()
+        self.assertCountEqual(
+            [message.partition("info: ")[2] for message in messages],
+            [
+                "undefined predicate p/0",
+                "undefined predicate pa/0",
+                "undefined predicate p/1",
+                "undefined intensional function f\\0",
+            ],
+        )
+
     def test_generated_predicates(self):
         """Messages do not mention predicates that the rewriting generates."""
         cases = {
