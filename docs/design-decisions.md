@@ -33,7 +33,8 @@ The same holds in the conditions of aggregates, choices and conditional literals
 
 `not p(1..2)` holds if **some** value of the interval is not in `p`, as in clingo, or if the
 interval is empty. `not p(1;2)` has the same meaning. To say that no value is in `p`, write
-`#false : p(1..2)`. Likewise, `not X = 1..2` holds for every `X`.
+`#false : p(1..2)`. Likewise, `not X = 1..2` holds for every `X`. This includes functions in
+negated theory atoms: `not &sum{ x } <= f(1..2)` holds if `x` is greater than one of the values.
 
 ```prolog
 p(1).
@@ -69,12 +70,29 @@ There are four limits:
 This is also why the rewriting turns `not p(X)` into `#false : p(X)`. It only goes back to
 `not p(X)` where the rest of the body binds `X` and no term can be undefined.
 
+## Negated atoms in heads
+
+A negated atom in a head has the same meaning as its negation in the body: `not not p(f).` stands
+for `:- not p(f).` and `not p(f).` for `:- not not p(f).` So `not not p(f).` requires `f` to be
+defined. This also holds for undefined arithmetic and empty intervals, where it **differs from
+clingo**, as `not p(X+1)` does in a body:
+
+```prolog
+q(1;a). p(2).
+not not p(X+1) :- q(X).              % no answer set because of X = a; one in clingo
+not p(X+1) :- q(X), X != 1.          % no effect, as in clingo
+not not p(X).                        % some X is in p, like :- not p(X).; unsafe in clingo
+```
+
+This is only about atoms. Comparisons follow the next section.
+
 ## Comparisons in heads
 
 ### A comparison is a test and never assigns a value
 
 Only `:=` assigns values. As the whole head, a comparison like `f = 1.` is a constraint that is
-**only imposed if `f` is defined**. This also holds for `f != 1.`, `f < 1.` and `not not f = 1.`
+**only imposed if `f` is defined**. This also holds for `f != 1.`, `f < 1.`, `not not f = 1.`
+and `not not f != 1.`
 The head `f = _.` is an exception: it requires `f` to be defined, like `not not f = _.`
 
 ```prolog

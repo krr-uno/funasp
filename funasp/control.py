@@ -64,6 +64,7 @@ class Control:
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
         self._clingcon = clingcon
         self._theories: list[ast.statements.StatementTheory] = []
+        self._clingcon_theories: list[ast.statements.StatementTheory] = []
         #: The theory in use, which is None for programs without constraints.
         self._theory: Theory | None = None
 
@@ -77,7 +78,7 @@ class Control:
         defined = [*self._theories, *definitions]
         if uses_clingcon(statements, defined, clingcon is not None):
             assert clingcon is not None
-            self._theories.extend(clingcon_definition(self.library))
+            self._clingcon_theories = clingcon_definition(self.library)
             clingcon.register(self.clingo_control)
             self._theory = clingcon
 
@@ -100,6 +101,7 @@ class Control:
             is_complete=self._is_complete,
             theories=self._theories,
             theory=self._theory,
+            theory_definitions=self._clingcon_theories,
             integer_functions=self._integer_functions,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)

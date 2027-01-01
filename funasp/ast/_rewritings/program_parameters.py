@@ -38,7 +38,12 @@ def rename_program_parameters(
             if not used:
                 for statement in statements:
                     used.update(re.findall(r"[\w']+", str(statement.original)))
-            while name in used or name in parameters:
+            while (
+                name in used
+                or name in parameters
+                or name in context.constants
+                or SymbolSignature(name, 0) in context.intensional_functions
+            ):
                 name += "_"
             parameters[i] = name
         if parameters == list(directive.arguments):

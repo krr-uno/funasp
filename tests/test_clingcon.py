@@ -133,6 +133,30 @@ EQUIVALENT = {
         r"&int{f\0}. &dom{0..1}=x. &sum{x} >= f. a :- not &sum{f} >= 0.",
         "&dom{0..1}=x. a.",
     ),
+    "negated constraints with intervals in functions": (
+        r"""&int{f\1}. f(1):=2. f(2):=3. q(1..3). &dom{2..4}=x.
+        a :- not &sum{x} <= f(1..2). b :- not &sum{x} <= f(1..0).
+        c(X) :- q(X), not &sum{x} <= f(X..2). d :- not &sum{x; -f(1..2)} <= 0.
+        e :- not not &sum{x} <= f(1..2).""",
+        """fun_f(1,2). fun_f(2,3). q(1..3). &dom{2..4}=x.
+        a :- not &sum{x} <= 2. b. c(1) :- not &sum{x} <= 2. c(2) :- not &sum{x} <= 3.
+        c(3). d :- not &sum{x} <= 2. e :- &sum{x} <= 3.""",
+    ),
+    "negated constraint with an undefined value": (
+        r"&int{f\1}. f(1):=5. &dom{1..2}=x. a :- not &sum{x} <= f(1..2).",
+        "fun_f(1,5). &dom{1..2}=x. a.",
+    ),
+    "negated constraint with nested intervals": (
+        r"""&int{f\1}. f(1):=2. f(2):=2. f(3):=3. &dom{2..3}=x.
+        a :- not &sum{x} <= f(f(1..2)..3). b :- not &sum{x} <= f((2..3)..3).""",
+        """fun_f(1..2,2). fun_f(3,3). &dom{2..3}=x.
+        a :- not &sum{x} <= 2. b :- not &sum{x} <= 2.""",
+    ),
+    "negated constraint with an interval in a name": (
+        r"f(1..2):=1. f(3):=2. &dom{1..2}=x(1). &dom{1..2}=x(2). a :- not &sum{x(f(2..3))} <= 1.",
+        """fun_f(1..2,1). fun_f(3,2). &dom{1..2}=x(1). &dom{1..2}=x(2).
+        a :- not &sum{x(1)} <= 1. a :- not &sum{x(2)} <= 1.""",
+    ),
     "function in show": (
         "f:=x. &dom{0..1}=x. &dom{1}=y. &show{f}.",
         "fun_f(x). &dom{0..1}=x. &dom{1}=y. &show{x}.",
@@ -312,6 +336,25 @@ class TestClingcon(unittest.TestCase):
                 with self.assertRaises(RewritingException) as context:
                     funasp_models(program)
                 self.assertIn(expected, str(context.exception))
+
+    def test_own_atoms(self):
+        """Programs may define some theory atoms of clingcon themselves."""
+        control = Control(Library(), ["0"])
+        control.parse_string("""
+            #theory t { x { + : 0, binary, left }; &sum/0 : x, {<=}, x, any }.
+            f := a. &dom { 0..1 } = y.
+            &sum { f } <= 1.
+            &dom { 0..1 } = z :- &sum { f } <= 1.
+            """)
+        control.parse_string("&sum { g } <= 1. g := b. &diff { y-z } <= 0.")
+        lines = control.get_rewritten_program().splitlines()
+        self.assertIn("&sum { FUN } <= 1 :- Ff(FUN).", lines)
+        self.assertIn("&sum { FUN } <= 1 :- Fg(FUN).", lines)
+        self.assertTrue(any("&__diff_h" in line for line in lines))
+        control.ground()
+        models = [str(model) for model in control.solve()]
+        # The atom ``&sum`` is always true, and ``y <= z``.
+        self.assertEqual(len(models), 3)
 
     def test_interval(self):
         """Intervals in names are rejected as in clingcon."""

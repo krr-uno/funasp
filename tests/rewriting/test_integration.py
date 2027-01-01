@@ -75,12 +75,10 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "f(a;X,b) := #sum{ Y : d(X,Y) } :- e(X).",
             """
-            AUX1(W) :- e(X); W = #sum { Y: d(X,Y) }.
-            Ff(a,W) :- AUX1(W).
-            MDF_f(a) :- AUX1(W).
-            AUX2(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
-            Ff(X,b,W) :- AUX2(W,X).
-            MDF_f(X,b) :- AUX2(W,X).
+            Ff(a,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            MDF_f(a) :- e(X).
+            Ff(X,b,W) :- e(X); W = #sum { Y: d(X,Y) }.
+            MDF_f(X,b) :- e(X).
             :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             :- MDF_f(X0,X1); 1 < #count { V: Ff(X0,X1,V) }.
             """,
@@ -91,38 +89,36 @@ class TestRewriteStatements(unittest.TestCase):
         cases = {
             "f((1;3)*2) := #sum{ Y : d(Y) }.": """
                 Ff(2,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(2) :- W = #sum { Y: d(Y) }.
+                MDF_f(2).
                 Ff(6,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(6) :- W = #sum { Y: d(Y) }.
+                MDF_f(6).
                 :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
             "f((1;3)*2;7) := #sum{ Y : d(Y) }.": """
                 Ff(2,W) :- W = #sum { Y: d(Y) }.
-                MDF_f_2(2) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(2).
                 Ff(6,W) :- W = #sum { Y: d(Y) }.
-                MDF_f_2(6) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(6).
                 Ff(7,W) :- W = #sum { Y: d(Y) }.
-                MDF_f_2(7) :- W = #sum { Y: d(Y) }.
+                MDF_f_2(7).
                 :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
             "f(g((1;3)),(4;5)) := #sum{ Y : d(Y) }.": """
                 Ff(g(1),4,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(g(1),4) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(1),4).
                 Ff(g(1),5,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(g(1),5) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(1),5).
                 Ff(g(3),4,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(g(3),4) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(3),4).
                 Ff(g(3),5,W) :- W = #sum { Y: d(Y) }.
-                MDF_f(g(3),5) :- W = #sum { Y: d(Y) }.
+                MDF_f(g(3),5).
                 :- MDF_f(X0,X1); 1 < #count { V: Ff(X0,X1,V) }.
                 """,
             "f((1;3)*X) := #sum{ Y : d(X,Y) } :- e(X).": """
-                AUX1(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
-                Ff(1*X+0,W) :- AUX1(W,X).
-                MDF_f_3(1*X+0) :- AUX1(W,X).
-                AUX2(W,X) :- e(X); W = #sum { Y: d(X,Y) }.
-                Ff(3*X+0,W) :- AUX2(W,X).
-                MDF_f_3(3*X+0) :- AUX2(W,X).
+                Ff(1*X+0,W) :- e(X); W = #sum { Y: d(X,Y) }.
+                MDF_f_3(1*X+0) :- e(X).
+                Ff(3*X+0,W) :- e(X); W = #sum { Y: d(X,Y) }.
+                MDF_f_3(3*X+0) :- e(X).
                 :- MDF_f_3(X0); 1 < #count { V: Ff(X0,V) }.
                 """,
         }
@@ -314,9 +310,8 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "f(X) := #sum{Y: p(Y,Z)} :- b(X,Z).",
             """
-            AUX1(W,X) :- b(X,Z); W = #sum { Y: p(Y,Z) }.
-            Ff(X,W) :- AUX1(W,X).
-            MDF_f(X) :- AUX1(W,X).
+            Ff(X,W) :- b(X,Z); W = #sum { Y: p(Y,Z) }.
+            MDF_f(X) :- b(X,Z).
             :- MDF_f(X0); 1 < #count { V: Ff(X0,V) }.
             """,
         )
@@ -645,7 +640,7 @@ class TestRewriteStatements(unittest.TestCase):
             female(Y) :- Fmother(_,Y).
             orphan(X) :- person(X); not Ffather(X,*); not Fmother(X,*).
             Fn_orphan(W) :- W = #count { X: orphan(X) }.
-            MDF_n_orphan :- W = #count { X: orphan(X) }.
+            MDF_n_orphan.
             :- MDF_father(X0); 1 < #count { V: Ffather(X0,V) }.
             :- MDF_mother(X0); 1 < #count { V: Fmother(X0,V) }.
             :- MDF_n_orphan; 1 < #count { V: Fn_orphan(V) }.
@@ -665,9 +660,8 @@ class TestRewriteStatements(unittest.TestCase):
             """
             Ga(1) :- b.
             MDG_a :- b.
-            AUX1(W,X) :- q(X); W = #sum { Y: p(Y) }.
-            Gf(X,W) :- AUX1(W,X).
-            MDG_f(X) :- AUX1(W,X).
+            Gf(X,W) :- q(X); W = #sum { Y: p(Y) }.
+            MDG_f(X) :- q(X).
             #count { 0,Gc(1): Gc(1) }.
             MDG_c.
             p(FUN) :- Ga(FUN).
@@ -1097,7 +1091,7 @@ class TestRewriteStatements(unittest.TestCase):
             #count { 0,Fnext(X,Y): Fnext(X,Y): edge(X,Y) } = 1 :- AUX1(X).
             MDF_next(X) :- AUX1(X).
             Fstart(W) :- W = #min { X: vertex(X) }.
-            MDF_start :- W = #min { X: vertex(X) }.
+            MDF_start.
             visited(FUN2) :- Fstart(FUN); Fnext(FUN,FUN2).
             visited(FUN) :- visited(X); Fnext(X,FUN).
             :- vertex(X); not visited(X).

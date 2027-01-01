@@ -36,6 +36,7 @@ from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.theory_atoms import (
     CLINGCON_ATOMS,
     TheoryAtom,
+    is_clingcon_atom,
     theory_atom_signature,
     theory_atoms,
     theory_term_signature,
@@ -283,8 +284,8 @@ def check_constraints(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> ast.statements.Statement:
     """Check that the constraints in a statement only have integer functions."""
-    if context.theory is not None:
-        for atom in theory_atoms(statement):
-            if theory_atom_signature(atom) in _CONSTRAINTS:
-                _check_constraint(context, atom)
+    for atom in theory_atoms(statement):
+        signature = theory_atom_signature(atom)
+        if signature in _CONSTRAINTS and is_clingcon_atom(context, signature):
+            _check_constraint(context, atom)
     return statement

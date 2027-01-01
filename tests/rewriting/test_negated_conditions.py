@@ -237,7 +237,7 @@ class TestNegatedConditions(unittest.TestCase):
             Ff(1,2).
             MDF_f(1).
             Fn(W) :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
-            MDF_n :- W = #count { X: q(X,*), not AUX1(X), not r(X) }.
+            MDF_n.
             AUX1(X) :- p(FUN,*); Ff(X,FUN).
             """,
         )
@@ -742,14 +742,60 @@ class TestNegatedConditions(unittest.TestCase):
             "f+1 = 2": {1},
             "not f = 1": {0, 2},
             "not not f = 1": {1},
+            "not not f != 1": {0, 2},
+            "not not f < 1": {0},
+            "not not f+1 = 2": {1},
+            "not not f = g": {2},
         }
         for head, values in cases.items():
+            if "g" in head:
+                head += ". g := 2. #show f\\0"
             with self.subTest(head):
                 self.assertCountEqual(
                     self.models(f"{{ f := 0..2 }} 1. {head}."),
                     ["", *(f"f={value}" for value in values)],
                 )
         self.assertEqual(self.models("{ f := 0..2 } 1. :- not f = 1."), ["f=1"])
+        self.assertEqual(self.models("{ f(1) := 2 }. not not f(_) = 1."), [""])
+        # The function in the head binds the variable of the body.
+        for sign in ("", "not not "):
+            rule = f"{sign}f(X) = 1 :- not p(1..X)."
+            self.assertEqual(self.models(f"f(1) := 1. {rule}"), ["f(1)=1"])
+            self.assertEqual(self.models(f"f(1) := 2. {rule}"), [])
+
+    def test_negated_atoms_as_head(self):
+        """A negated atom in a head has the same meaning as its negation in the body."""
+        facts = "{ p(1..2) }. q(1;a). { f := 1 }. f(1) := 1."
+        # Each atom with the number of answer sets for two negations and for one.
+        cases = {
+            "p(f)": (2, 6),
+            "p(X+1) :- q(X)": (0, 4),
+            "p(X+1) :- q(X), X = 1": (4, 4),
+            "p(1..2)": (2, 2),
+            "p(1;2)": (2, 2),
+            "p(1..0)": (0, 8),
+            "p(f(X)) :- q(X)": (0, 4),
+            "p(f(X))": (4, 4),
+            "-p(1)": (0, 8),
+            'p(f"{X:x}") :- q(X)': (0, 8),
+        }
+        for rule, numbers in cases.items():
+            atom, _, body = rule.partition(" :- ")
+            for sign, opposite, number in zip(
+                ("not not", "not"), ("not", "not not"), numbers
+            ):
+                with self.subTest(f"{sign} {rule}"):
+                    models = self.models(f"{facts} {sign} {rule}.")
+                    self.assertEqual(len(models), number)
+                    if sign == "not" and rule == "p(f(X))":
+                        # Here, the function only binds its variable in the head.
+                        continue
+                    constraint = f":- {opposite} {atom}{', ' if body else ''}{body}."
+                    self.assertCountEqual(self.models(f"{facts} {constraint}"), models)
+        # The variable is local, as in ``:- not p(X).``
+        self.assertEqual(len(self.models("{ p(1..2) }. not not p(X).")), 3)
+        with self.assertRaises(RuntimeError):
+            self.models("{ p(1..2) }. not p(X).")
 
     def test_negated_intervals_in_heads(self):
         """In a head, a negated literal with a condition holds for one of its values."""

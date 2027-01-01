@@ -30,6 +30,7 @@ class RewriteContext:
         is_complete: bool = False,
         theories: Iterable[ast.statements.StatementTheory] = (),
         theory: Theory | None = None,
+        theory_definitions: Iterable[ast.statements.StatementTheory] = (),
         integer_functions: Iterable[SymbolSignature] = (),
     ):
         """
@@ -45,7 +46,8 @@ class RewriteContext:
         ``is_complete`` promises that the statements are the whole program, so that no
         function gets more values later.
         ``theories`` are the theory definitions given outside of the statements, and
-        ``theory`` is the solver that rewrites the theory atoms, if any.
+        ``theory`` is the solver that rewrites its theory atoms, if any, which are the
+        ones in ``theory_definitions``.
         ``integer_functions`` are the functions declared with ``&int`` outside of the
         statements.
         """
@@ -82,19 +84,25 @@ class RewriteContext:
         self.theory = theory
         #: Functions declared with ``&int``, which can be used in constraints.
         self.integer_functions = set(integer_functions)
-        #: Theory atoms with a definition.
+        #: Theory atoms that the program defines itself.
         self.theory_atoms: set[SymbolSignature] = set()
         #: Theory atoms that are directives, which do not depend on rule bodies.
         self.theory_directives: set[SymbolSignature] = set()
+        for definition in theory_definitions:
+            self._define(definition)
         for definition in theories:
             self.add_theory(definition)
 
     def add_theory(self, definition: ast.statements.StatementTheory) -> None:
-        """Add a theory definition, which clingo needs to rewrite theory atoms."""
-        self.ctx.add_theory(definition)
+        """Add a theory definition of the program."""
+        self._define(definition)
         self.theory_atoms.update(
             SymbolSignature(atom.name, atom.arity) for atom in definition.atoms
         )
+
+    def _define(self, definition: ast.statements.StatementTheory) -> None:
+        """Add a theory definition, which clingo needs to rewrite theory atoms."""
+        self.ctx.add_theory(definition)
         self.theory_directives.update(
             SymbolSignature(atom.name, atom.arity)
             for atom in definition.atoms
