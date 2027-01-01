@@ -28,6 +28,13 @@ from which both rules are derived::
 This is not possible if the body does not bind its variables, like ``X`` in
 ``f(X) := g(X) :- X > 1, r(1).``
 
+Aggregates that only compute the assigned value are left out of both auxiliary rules. An
+aggregate always has a value, so that ``f(X) := #sum{ V : p(X,V) } :- q(X).`` assigns ``f(X)``
+whenever ``q(X)`` holds::
+
+    Ff(X,W) :- q(X), W = #sum{ V : p(X,V) }.
+    MDF_f(X) :- q(X).
+
 ``MDF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is enough, since the constraint counts the actual values. It must hold
 whenever the rule does assign ``f(X)``, however. Hence, no literal is added that the
 rule does not imply:
@@ -79,9 +86,11 @@ from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
+    contains,
     create_body_literal,
     create_literal,
     has_several_values,
+    is_number,
     is_total,
     make_equation,
     positive_atom,
@@ -327,12 +336,47 @@ def _is_unconditional(literal: ast.body.BodyLiteral) -> bool:
     )
 
 
-def _share_body(
+def _split_body(
     context: RewriteContext, statement: ast.statements.StatementRule
+) -> tuple[list[ast.body.BodyLiteral], list[ast.body.BodyLiteral]]:
+    """
+    Separate the aggregates that only compute the assigned value from the other literals.
+
+    For ``f(X) := N :- q(X), N = #count{...}.`` this separates the aggregate, but not if ``N``
+    also occurs in another literal, in an argument or condition in the head, or within
+    a function in the value, which may be undefined. Since an aggregate always has a
+    value, the other literals suffice to tell whether ``f(X)`` is assigned.
+    """
+    used: set[str] = set()
+    for _, (*arguments, value), condition in _assignments(statement.head):
+        functions = _intensional_functions(context, value)
+        used = used.union(*map(collect_variables, [*arguments, *condition, *functions]))
+    remaining = list(statement.body)
+    aggregates: list[ast.body.BodyLiteral] = []
+    for literal in reversed(remaining):
+        variables = assigned_variables(literal)
+        if not variables:
+            continue
+        assert isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
+        others = [other for other in remaining if other is not literal]
+        nodes = [*literal.elements, *others]
+        if (
+            literal.left is None or literal.right is None
+        ) and not variables & used.union(*map(collect_variables, nodes)):
+            remaining = others
+            aggregates.insert(0, literal)
+    return remaining, aggregates
+
+
+def _share_body(
+    context: RewriteContext,
+    statement: ast.statements.StatementRule,
+    aggregates: Sequence[ast.body.BodyLiteral],
 ) -> list[ast.statements.StatementRule]:
     """
     Move a body with several literals to an auxiliary rule.
 
+    The ``aggregates`` are not part of the body. They will be added to the given rule.
     Returns the rule with an auxiliary atom as body, preceded by the rule that derives
     the atom, or just the given rule if its body cannot or need not be moved.
     """
@@ -343,7 +387,8 @@ def _share_body(
     variables = _global_body_variables(statement)
     if not variables <= bound_variables(context, statement.body):
         return [statement]
-    used = sorted(variables & collect_variables(statement.head))
+    nodes = [statement.head, *aggregates]
+    used = sorted(variables & set[str]().union(*map(collect_variables, nodes)))
     auxiliary_name = context.lib.fresh_auxiliary_name()
     atom = _auxiliary_atom(
         context,
@@ -390,6 +435,22 @@ def _requires_element(
     )
 
 
+def _is_external(node: AST) -> bool:
+    """Return whether a node is a function computed by a script."""
+    return isinstance(node, ast.terms.TermFunction) and node.external
+
+
+def _is_always_defined(context: RewriteContext, term: ast.terms.Term) -> bool:
+    """
+    Return whether a bound of a choice surely has a value.
+
+    Otherwise, the choice does not apply, even if the body of the rule holds.
+    """
+    return (is_total(term) or is_number(term)) and not _intensional_functions(
+        context, term, ground=True
+    )
+
+
 def _guarantee(
     context: RewriteContext, statement: ast.statements.StatementRule
 ) -> Guarantee | None:
@@ -405,6 +466,17 @@ def _guarantee(
     elif (
         not isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate)
         or not _requires_element(head)
+        or not all(
+            _is_always_defined(context, guard.term)
+            for guard in (head.left, head.right)
+            if guard is not None
+        )
+        # An external function may return several values, like an interval.
+        or any(
+            contains(term, _is_external)
+            for term in arguments
+            if isinstance(term, ast.terms.Term)
+        )
         or len(assignments) != len(head.elements)
         or any(
             [other, *map(str, others)] != [function, *map(str, arguments)]
@@ -570,11 +642,15 @@ def derive_assigned_terms(
         return [statement]
     library = context.lib.library
     result: list[ast.statements.Statement] = [statement]
+    others, aggregates = _split_body(context, statement)
+    if aggregates:
+        statement = statement.update(library, body=others)
     weaker_body = _weaker_body(context, parts, statement)
     if weaker_body is None:
-        result = [*_share_body(context, statement)]
-        statement = result[-1]
-        assert isinstance(statement, ast.statements.StatementRule)
+        *shared, statement = _share_body(context, statement, aggregates)
+        if shared:
+            body = [*statement.body, *aggregates]
+            result = [*shared, statement.update(library, body=body)]
     guarantee = _guarantee(context, statement)
     if guarantee is not None:
         parts.add_guarantee(guarantee)

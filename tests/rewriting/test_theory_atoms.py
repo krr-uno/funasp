@@ -64,6 +64,22 @@ class TestTheoryAtoms(unittest.TestCase):
             with self.subTest(program):
                 self.assertEqual(self.models(facts + program), [expected])
 
+    def test_negated_atoms_with_intervals_in_elements(self):
+        """An interval in a function of an element is treated in the same way."""
+        facts = "&p(1){1}. f(1..2):=1. f(3):=3. #show s/0. "
+        cases = {
+            "s :- not &p(1){f(1..2)}.": {""},
+            # The atom with the value 3 may be true or false.
+            "s :- not &p(1){f(2..3)}.": {"", "s"},
+            "s :- not &p(1){f(3..4)}.": {"s"},
+            "s :- not not &p(1){f(2..3)}.": {"s"},
+            # Functions in elements with a condition are part of it.
+            "s :- not &p(1){f(2..3) : f(1)=1}.": {"", "s"},
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertEqual(set(self.models(facts + program)), expected)
+
     def test_show(self):
         """The syntax ``name/arity`` is only special in ``&show`` of clingcon."""
         control = self.control("f:=10. &show{ f/2 }.")

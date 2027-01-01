@@ -134,7 +134,11 @@ def _variables(nodes: Iterable[AST]) -> set[str]:
 
 
 def _has_partial_arithmetic(node: AST) -> bool:
-    """Return whether a node contains an arithmetic term that may be undefined."""
+    """
+    Return whether a node contains an arithmetic term that may be undefined.
+
+    This includes format strings like ``f"{X:x}"``, since not every value has the format.
+    """
     found = False
 
     def visit(node: AST) -> None:
@@ -149,6 +153,11 @@ def _has_partial_arithmetic(node: AST) -> bool:
             | ast.terms.TermBinaryOperation
             | ast.terms.TermUnaryOperation,
         ) and not is_number(node):
+            found = True
+            return
+        if isinstance(node, ast.terms.FormatFieldExpression) and node.right.startswith(
+            ":"
+        ):
             found = True
             return
         node.visit(visit)
@@ -411,6 +420,18 @@ class ConditionLifter:
             )
         )
 
+    def _requires_definedness(self, literal: ast.literals.Literal) -> bool:
+        """
+        Return whether the literal of a head is a test like ``not not f(X) = _``.
+
+        Other comparisons in heads are only imposed if their functions are defined.
+        """
+        return (
+            literal.sign == ast.literals.Sign.Double
+            and is_test_for_value(literal)
+            and self.is_definedness_test(literal)
+        )
+
     def bound_variables(
         self, node: AST, *, is_value: bool = False, linear: bool = False
     ) -> set[str]:
@@ -490,7 +511,7 @@ class ConditionLifter:
             elif isinstance(literal, ast.terms.Term):
                 transformer.unnest(literal, outer=False)
             elif isinstance(literal, ast.head.HeadSimpleLiteral):
-                if literal.literal.sign != ast.literals.Sign.Double:
+                if not self._requires_definedness(literal.literal):
                     transformer.unnest(literal)
             elif isinstance(
                 literal, ast.head.HeadAggregate | ast.head.HeadSetAggregate
@@ -595,15 +616,28 @@ class ConditionLifter:
         binding = self._binding_literals(literal, [], body) if variables else []
         rule_body: list[ast.body.BodyLiteral] = []
         expander = PoolExpander(self.library)
+        values: list[ast.literals.LiteralComparison] = []
+        if (
+            isinstance(positive, ast.body.BodyTheoryAtom)
+            and literal.sign == ast.literals.Sign.Single
+        ):
+            assert self.statement is not None
+            unnester = TheoryAtomUnnester(
+                self.context,
+                FreshVariableGenerator(collect_variables(self.statement)),
+            )
+            positive, values = unnester.extract_several_values(positive)
         for entry in (
             expander.expand_arguments(positive)
             if isinstance(positive, ast.body.BodyTheoryAtom)
             else expander.expand_guards(positive)
         ):
-            if literal.sign == ast.literals.Sign.Single and any(
-                map(has_several_values, _outer_terms(entry).values())
+            if literal.sign == ast.literals.Sign.Single and (
+                values or any(map(has_several_values, _outer_terms(entry).values()))
             ):
-                rule_body.extend(self._for_all_values(entry, variables, binding))
+                rule_body.extend(
+                    self._for_all_values(entry, variables, binding, values)
+                )
             else:
                 rule_body.append(entry)
         rule_body.extend(binding)
@@ -1061,6 +1095,7 @@ class ConditionLifter:
         literal: ast.body.BodySimpleLiteral | _BodyAtom,
         variables: set[str],
         binding: _Body,
+        values: Sequence[ast.literals.LiteralComparison] = (),
     ) -> list[ast.body.BodyLiteral]:
         """
         Return literals that hold if the literal does for all values of its intervals.
@@ -1078,8 +1113,11 @@ class ConditionLifter:
         The inner interval of ``p(f(1..2)..3)`` is replaced first. The rule for ``AUXi(Y)``
         then treats ``p(f(Y)..3)`` in the same way, so that each of these intervals needs
         a value.
+
+        The ``values`` are equations like ``f(1..X) = VAL`` for functions in a theory atom. They
+        belong to the literal, and their intervals are replaced as well.
         """
-        fresh = FreshVariableGenerator(_variables([literal, *binding]))
+        fresh = FreshVariableGenerator(_variables([literal, *binding, *values]))
         holds: ast.body.BodySimpleLiteral | _BodyAtom
         condition: list[ast.literals.LiteralComparison] = []
         location: Any
@@ -1094,6 +1132,11 @@ class ConditionLifter:
                 guards[name], equations = _replace_intervals(self.library, guard, fresh)
                 condition.extend(equations)
             holds = literal.update(self.library, **guards)
+        equal: list[ast.literals.LiteralComparison] = []
+        for value in values:
+            value, equations = _replace_intervals(self.library, value, fresh)
+            equal.append(value)
+            condition.extend(equations)
         names = {name for lit in condition for name in _variables([lit.left])}
         known = variables | names
         # What remains is an interval around another one.
@@ -1102,7 +1145,7 @@ class ConditionLifter:
             if isinstance(holds, ast.body.BodySimpleLiteral)
             else list(_outer_terms(holds).values())
         )
-        is_nested = any(map(has_several_values, terms))
+        is_nested = any(map(has_several_values, [*terms, *equal]))
         if (
             is_nested
             or not isinstance(holds, ast.body.BodySimpleLiteral)
@@ -1117,12 +1160,18 @@ class ConditionLifter:
             ]
             main = self._add_rule(
                 location,
-                _variables([holds]) & known,
+                _variables([holds, *equal]) & known,
                 [
                     *(
-                        self._for_all_values(holds, known, values_of)
+                        self._for_all_values(holds, known, values_of, equal)
                         if is_nested
-                        else [holds]
+                        else [
+                            holds,
+                            *(
+                                ast.body.BodySimpleLiteral(self.library, value)
+                                for value in equal
+                            ),
+                        ]
                     ),
                     *values_of,
                 ],
@@ -1308,7 +1357,7 @@ class ConditionLifter:
     def _rewrite_main(
         self, literal: ast.literals.Literal, condition: _Condition, body: _Body
     ) -> ast.literals.Literal | None:
-        """Lift the main literal of a head-aggregate element or a rule head."""
+        """Lift the main literal of an element or a doubly negated body literal."""
         if self._needs_lifting(literal) or (
             literal.sign != ast.literals.Sign.NoSign
             and self.is_definedness_test(literal)
@@ -1432,7 +1481,12 @@ class ConditionLifter:
                 self.library,
                 literal=self._lift_condition(node.literal, [], body, local),
             )
-        if isinstance(node, ast.body.BodySimpleLiteral | ast.head.HeadSimpleLiteral):
+        if isinstance(node, ast.head.HeadSimpleLiteral):
+            if not self._requires_definedness(node.literal):
+                return node
+            lifted = self._lift(node.literal, [], body)
+            return node.update(self.library, literal=lifted)
+        if isinstance(node, ast.body.BodySimpleLiteral):
             if node.literal.sign != ast.literals.Sign.Double:
                 return node
             lifted = self._rewrite_main(node.literal, [], body)

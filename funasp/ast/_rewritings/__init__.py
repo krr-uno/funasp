@@ -6,7 +6,7 @@ plain clingo AST with prefixed atoms (``a := 1`` becomes ``Fa(1)``). This
 pipeline turns that purely syntactic encoding into a semantically correct
 ASP program, mirroring the old FASP-node pipeline:
 
-1. Per statement: expand pools, rewrite ``#some`` assignments, normalize aggregate
+1. Per statement: move doubly negated atoms from the head to the body, expand pools, rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
    signatures, the names of constants, and the declarations of integer functions.
    Then rename program parameters that have the name of a function.
@@ -48,6 +48,7 @@ from .integer_functions import (
     restrict_integer_functions,
 )
 from .negated_conditions import lift_negated_conditions
+from .negated_heads import move_negated_heads
 from .negated_literals import rewrite_negated_body_literals
 from .pools import expand_pools
 from .prefixes import rename_prefixes
@@ -126,6 +127,7 @@ def rewrite_statements(
         rewritable.append(stmt)
         if isinstance(stmt.original, ast.statements.StatementProgram):
             parts.enter(stmt.original)
+        stmt.rewrite(partial(move_negated_heads, context))
         stmt.rewrite(partial(expand_pools, context))
         stmt.rewrite(partial(rewrite_some_assignments, context))
         stmt.rewrite(partial(rewrite_assignment_aggregates, context))

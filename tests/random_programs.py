@@ -14,13 +14,15 @@ code of funasp. It is deliberately simple:
 - a negated literal or aggregate with intervals holds unless they have values and the
   literal without its negation holds for all of them,
 - the functions and intervals in another main literal of a conditional literal become
-  variables, whose values are given in the condition, and
+  variables, whose values are given in the condition,
+- a comparison in a head is a constraint that is only imposed if its functions are defined,
+  while a negated atom there is the same as its negation in the body, and
 - functions are unique because of ``:- value_f(X,V), value_f(X,W), V < W.``
 
 Variables range over the predicate ``d`` or are bound by an aggregate, so that all
 programs are safe. The auxiliary rules use ``aux0`` for all values that they may have.
 
-Arithmetic and intervals only occur in negated literals, in main literals of conditional
+Arithmetic and intervals only occur in negated literals except for comparisons in heads, in main literals of conditional
 literals and in the bounds of negated aggregates, because funasp and clingo treat undefined
 operations differently on purpose. Atoms with functions in set aggregates are left out as well,
 since the paper does not say how to count them.
@@ -131,8 +133,10 @@ class Head:
     """
     A head that assigns a value to a function or derives an atom.
 
-    The kind is ``atom``, ``assign``, ``some``, ``choice``, ``count``, ``constraint``, or
-    ``tests`` or ``tested`` for a choice or a head aggregate that ranges over a comparison.
+    The kind is ``atom``, ``assign``, ``some``, ``choice``, ``count``, ``constraint``,
+    ``tests`` or ``tested`` for a choice or a head aggregate that ranges over a comparison,
+    or ``literal`` for a comparison or negated atom. A choice with a ``limit`` has at least
+    one element and at most as many as the value of this term.
     """
 
     kind: str
@@ -140,10 +144,14 @@ class Head:
     value: Term | None = None
     condition: Literal | None = None
     bound: str = ""
+    limit: Term | None = None
 
     def __str__(self) -> str:
+        if self.limit is not None:
+            return f"1 {replace(self, limit=None)} <= {self.limit}"
         return {
             "constraint": "",
+            "literal": f"{self.condition}",
             "atom": f"{self.target}",
             "assign": f"{self.target} := {self.value}",
             "some": f"{self.target} := #some{{ Z : d(Z), {self.condition} }}",
@@ -331,10 +339,12 @@ class Generator:
         kind = self.random.choices(
             [
                 *("atom", "assign", "some", "choice", "count", "constraint"),
-                *("tests", "tested"),
+                *("tests", "tested", "literal"),
             ],
-            [3, 3, 2, 2, 1, 1, 1, 1],
+            [3, 3, 2, 2, 1, 1, 1, 1, 1],
         )[0]
+        if kind == "literal":
+            return Head(kind, condition=self.head_literal(variables))
         if kind in ("tests", "tested"):
             local = [*variables, "Z"]
             literal = self.comparison(local)
@@ -364,7 +374,23 @@ class Generator:
             return Head(kind, target, value)
         bound = self.random.choice(["", " = 1", " <= 1"]) if kind == "choice" else ""
         condition = self.condition([*variables, "Z"])
-        return Head(kind, target, None, condition, bound)
+        limit = None
+        if kind == "choice" and self.random.random() < 0.3:
+            bound, limit = "", self.term(variables, 1)
+        return Head(kind, target, None, condition, bound, limit)
+
+    def head_literal(self, variables: Sequence[str]) -> Literal:
+        """Generate a comparison, a test or a negated atom as the head of a rule."""
+        if self.random.random() < 0.5:
+            self.has_arithmetic = True
+            name = self.random.choice(PREDICATES)
+            atom = Term(name, (self.terms(variables, 2, 1),))
+            self.has_arithmetic = False
+            return Literal(self.random.choice(["not ", "not not ", "not not "]), atom)
+        if self.random.random() < 0.3:
+            function = Term("f", (self.terms(variables, 2, 1),))
+            return Literal(self.sign(), function, "=", Term("_"))
+        return self.comparison(variables)
 
     def rule(self) -> Rule:
         """Generate a rule."""
@@ -422,9 +448,15 @@ def expand(node: Any) -> list[Any]:
     if isinstance(node, Head):
         targets = [None] if node.target is None else expand(node.target)
         values = [None] if node.value is None else expand(node.value)
+        limits = [None] if node.limit is None else expand(node.limit)
+        conditions = [node.condition]
+        if node.kind == "literal":
+            conditions = expand(node.condition)
         return [
-            replace(node, target=target, value=value)
-            for target, value in product(targets, values)
+            replace(node, target=target, value=value, limit=limit, condition=condition)
+            for target, value, limit, condition in product(
+                targets, values, limits, conditions
+            )
         ]
     # The pools in a conditional literal are expanded when it is translated.
     return [node]
@@ -601,6 +633,15 @@ class Translator:
             return [self.negated(variables, intervals, [*atoms, aggregate])]
         return [f"{node.sign}{self.auxiliary(variables, [*atoms, aggregate])}"]
 
+    def violated(self, literal: Literal) -> list[str]:
+        """Translate the negation of a literal in a head."""
+        opposite = "not not " if literal.sign == "not " else "not "
+        is_test = literal.right is not None and literal.right.name == "_"
+        if literal.right is None or is_test:
+            return [self.lifted(replace(literal, sign=opposite))]
+        *atoms, comparison = self.positive(literal)
+        return [*atoms, f"{opposite}{comparison}"]
+
     def rule(
         self, bindings: Sequence[Variable], head: Head, body: Sequence[Any]
     ) -> None:
@@ -634,6 +675,9 @@ class Translator:
                 return
             element = f"{terms} : d(Z), {self.lifted(literal)}"
             literals.append(f"not #count{{ {element} }}{head.bound}")
+        elif head.kind == "literal":
+            assert head.condition is not None
+            literals.extend(self.violated(head.condition))
         elif head.kind == "atom":
             assert head.target is not None
             text = self.flat(head.target, literals)
@@ -652,12 +696,16 @@ class Translator:
                     literals.append(f"N = #count{{ {elements} }}")
                 else:
                     bound = head.bound
+                    if head.limit is not None:
+                        bound = f" <= {self.flat(head.limit, literals)}"
                     if head.kind == "some":
                         bound = " = 1"
                         elements = self.elements(value, head.condition)
                         literals.append(f"#count{{ {elements} }} >= 1")
                     elements = self.elements(value, head.condition, atom)
                     text = f"{{ {elements} }}{bound}"
+                    if head.limit is not None:
+                        text = f"1 {text}"
         self.rules.append(f"{text} :- {'; '.join(literals)}.")
 
 

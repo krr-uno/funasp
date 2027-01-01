@@ -470,6 +470,23 @@ class TestEndToEnd(unittest.TestCase):
                 'r :- #count{ X : X = 1, not p(f"{f}") } = 1.',
                 ["q r", 'p("1")\nf=1'],
             ),
+            # The value ``a`` does not have the format of a number.
+            "undefined format in a condition": (
+                'q(1;a). p("1"). n := #count{ X : q(X), not p(f"{X:x}") }.',
+                ['p("1") q(1) q(a)\nn=1'],
+            ),
+            "undefined format in a bound": (
+                'q(1;a). p("1"). r(X) :- q(X), not #max{ Y : p(Y) } = f"{X:x}".',
+                ['p("1") q(1) q(a) r(a)'],
+            ),
+            "undefined format with an interval": (
+                'q(1;a). p("1",1..2). r(X) :- q(X), not p(f"{X:x}",1..2).',
+                ['p("1",1) p("1",2) q(1) q(a) r(a)'],
+            ),
+            "conversion that is always defined": (
+                'q(a). p("a"). r(X) :- q(X), not #max{ Y : p(Y) } = f"{X!s}".',
+                ['p("a") q(a)'],
+            ),
         }
         for name, (program, expected) in cases.items():
             with self.subTest(name):

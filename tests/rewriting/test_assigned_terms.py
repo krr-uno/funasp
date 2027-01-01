@@ -100,9 +100,45 @@ CASES = {
     "body with an assigned variable": (
         "f(X) := N :- q(X), N = #sum{ Y : r(X,Y) }.",
         """
-        AUX1(N,X) :- q(X); N = #sum { Y: r(X,Y) }.
+        Ff(X,N) :- q(X); N = #sum { Y: r(X,Y) }.
+        MDF_f(X) :- q(X).
+        """,
+    ),
+    "aggregates that depend on each other": (
+        "f(X) := #sum{ Y : r(X,Y), Y < M, Y < Z } :- q(X), q(X,Z), M = #count{ Y : q(Y) }.",
+        """
+        AUX1(X,Z) :- q(X); q(X,Z).
+        Ff(X,W) :- AUX1(X,Z); M = #count { Y: q(Y) }; W = #sum { Y: r(X,Y), Y<M, Y<Z }.
+        MDF_f(X) :- AUX1(X,Z).
+        """,
+    ),
+    "aggregate with a condition on its value": (
+        "f(X) := N :- q(X), N = #sum{ Y : r(X,Y) }, N > 1.",
+        """
+        AUX1(N,X) :- q(X); N = #sum { Y: r(X,Y) }; N>1.
         Ff(X,N) :- AUX1(N,X).
         MDF_f(X) :- AUX1(N,X).
+        """,
+    ),
+    "aggregate with another bound": (
+        "f := N :- N = #sum{ Y : q(Y) } < 5.",
+        """
+        Ff(N) :- N = #sum { Y: q(Y) }; 5 > #sum { Y: q(Y) }.
+        MDF_f :- N = #sum { Y: q(Y) }; 5 > #sum { Y: q(Y) }.
+        """,
+    ),
+    "aggregate in an argument": (
+        "f(N) := N :- N = #sum{ Y : q(Y) }.",
+        """
+        Ff(N,N) :- N = #sum { Y: q(Y) }.
+        MDF_f(N) :- N = #sum { Y: q(Y) }.
+        """,
+    ),
+    "aggregate in a function of the value": (
+        "f := g(N*N) :- N = #sum{ Y : q(Y) }.",
+        """
+        Ff(FUN) :- N = #sum { Y: q(Y) }; Fg(1*__A_0+0,FUN); __A_0=N*N.
+        MDF_f :- N = #sum { Y: q(Y) }.
         """,
     ),
     "value used in the body": (
@@ -289,6 +325,13 @@ class TestAssignedTerms(unittest.TestCase):
         for program, expected in cases.items():
             with self.subTest(program):
                 self.assertEqual(self.models(program, ("base",), ("p", 10)), expected)
+        # The new name is not one of a function in an earlier program either.
+        library = Library()
+        control = Control(library, ["0"])
+        control.parse_string("f := 5. f_ := 6.")
+        control.parse_string("#program p(f). g(1) := 1. g(1) := 2.")
+        control.ground([("base", []), ("p", [Number(library.library, 10)])])
+        self.assertEqual([*control.solve()], [])
 
     def test_defined_only_by_rules(self):
         """For complete programs, defined functions are bounded by the rules for them."""
@@ -332,11 +375,29 @@ class TestAssignedTerms(unittest.TestCase):
             "1 { f(X) := 1 : q(X) }.": False,
             "1 { f(1..2) := 1 }.": False,
             "1 { f(g(X)) := 1 } :- q(X).": False,
+            "1 { f(X) := 1..2 } N :- q(X), N = 1.": True,
+            "1 { f(X) := 1..2 } 1+1 :- q(X).": True,
+            # The rule does not apply if the other bound has no value.
+            "1 { f(X) := 1..2 } <= g(X) :- q(X).": False,
+            "g(X) <= { f(X) := 1..2 } = 1 :- q(X).": False,
+            "1 { f(X) := 1..2 } <= g(1) :- q(X).": False,
+            "1 { f(X) := 1..2 } <= X+1 :- q(X).": False,
+            "1 { f(X) := 1..2 } <= 1..0 :- q(X).": False,
+            "1 <= #count{ A : f(X) := A : r(X,A) } <= g(X) :- q(X).": False,
+            "1 { f(@two()) := 1 }.": False,
         }
         for rule, expected in cases.items():
             with self.subTest(rule):
                 lines = self.rewrite(f"{rule} p(X) :- f(X) = _. g(1) := 1.")
                 self.assertEqual(any("SDF" in line for line in lines), expected)
+
+    def test_choices_with_undefined_bounds(self):
+        """A test for a function does not change the answer sets."""
+        choice = "g(1) := 1. 1 { f(X) := 1 } <= g(X) :- X = 1..2."
+        self.assertEqual(self.models(choice, ("base",)), ["f(1)=1 g(1)=1"])
+        self.assertEqual(
+            self.models(f"{choice} p(X) :- f(X) = _.", ("base",)), ["f(1)=1 g(1)=1"]
+        )
 
     def test_values_of_surely_defined_functions(self):
         """Operations in the value may be undefined, so nothing is known then."""

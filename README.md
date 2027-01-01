@@ -156,6 +156,9 @@ color(a) = _.                                           % color(a) must be defin
 
 To require that `color(a)` is defined and `red`, write `:- not color(a) = red.`
 
+In contrast, a negated atom in a head means the same as its negation in the body. So
+`not not warm(color(a)).` stands for `:- not warm(color(a)).` and requires `color(a)` to be defined.
+
 In a choice or an aggregate, comparisons with undefined functions are false:
 
 ```prolog
