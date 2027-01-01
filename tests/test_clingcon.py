@@ -326,7 +326,7 @@ class TestClingcon(unittest.TestCase):
         """Errors have the location of the constraint."""
         cases = {
             "a.\n&sum{x,1}=1.": "2:1-13: error: Invalid Syntax: theory elements",
-            "a.\n&sum(1;2){x}=1.": "2:1-15: error: names of theory atoms cannot be pooled",
+            "a.\n&sum(1;2){x}=1.": "2:1-15: error: the name of a constraint cannot have a pool",
             "f(1):=1. &int{f\\1}.\n&sum{f({a})}=1.": "2:6-12: error: invalid arguments",
             "f:=1.\n&sum{x} <= 2*f.": "2:14-15: error: function 'f\\0' must be an integer",
             "g(1):=1.\na :- not &sum{(g(1)+1)*x} = 1.": "2:16-20: error: function 'g\\1'",
@@ -336,6 +336,43 @@ class TestClingcon(unittest.TestCase):
                 with self.assertRaises(RewritingException) as context:
                     funasp_models(program)
                 self.assertIn(expected, str(context.exception))
+
+    def test_arithmetic_with_intervals_in_functions(self):
+        """Undefined arithmetic in names is ignored also if a function has an interval."""
+        facts = "f(1):=a. f(2):=1. f(3):=2. &dom{0..1}=x(2). &dom{1}=x(3). "
+        values = "f(1)=a f(2)=1 f(3)=2"
+        cases = {
+            "&sum{ x(f(1..2)+1) } >= 1.": [f"{values} x(2)=1 x(3)=1"],
+            "b :- not &sum{ x(f(2..3)+1) } >= 1.": [
+                f"b {values} x(2)=0 x(3)=1",
+                f"{values} x(2)=1 x(3)=1",
+            ],
+            "b :- not &sum{ x(f(1..3)+1) } >= 1.": [
+                f"b {values} x(2)=0 x(3)=1",
+                f"b {values} x(2)=1 x(3)=1",
+            ],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                control = Control(Library(), ["0"])
+                control.parse_string(facts + program)
+                control.ground()
+                models = [" ".join(str(m).split()) for m in control.solve()]
+                self.assertCountEqual(models, expected)
+        with self.assertRaises(RuntimeError):
+            funasp_models("f:=1. &sum{ x(f+(1..2)) } >= 1.")
+
+    def test_failed_calls(self):
+        """A call that fails does not make a control use clingcon."""
+        control = Control(Library(), ["0", "--stats"])
+        with self.assertRaises(RewritingException):
+            control.parse_string("f := 1. p(f) ; q. &sum{x} <= 3.")
+        control.parse_string("#theory t { a {}; &sum/0 : a, any }. &sum{x}.")
+        control.ground()
+        keys: list[str] = []
+        models = control.solve(on_stats=lambda _, accu: keys.extend(accu))
+        self.assertEqual(list(map(str, models)), [""])
+        self.assertNotIn("Clingcon", keys)
 
     def test_own_atoms(self):
         """Programs may define some theory atoms of clingcon themselves."""

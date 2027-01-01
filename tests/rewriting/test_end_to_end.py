@@ -972,6 +972,109 @@ class TestEndToEnd(unittest.TestCase):
             with self.subTest(name):
                 self.assertCountEqual(self.get_models(program), expected)
 
+    def test_disjunctions_with_conditions(self):
+        """Negated literals do not depend positively on a conditional literal in a head."""
+        facts = "q(1..2). a(X) : r(X) | b(X) :- q(X). "
+        cases = {
+            "r(X) :- 1 = X, not a(X).": ["b(1) r(1)"],
+            "r(X) :- q(X+1), not a(X).": ["b(1) r(0) r(1)"],
+            "r(X) :- (X,2) = (1,2), not a(X).": ["b(1) r(1)"],
+            "r(X) :- X+1 = #count{ Y : q(Y) }, not a(X).": ["b(1) r(1)"],
+            "r(1) :- not a(1;1).": ["b(1) r(1)"],
+            "r(1) :- not -a(1,_).": ["a(1) r(1)", "b(1) r(1)"],
+            "r(1) :- not a(h(_)).": ["a(1) r(1)", "b(1) r(1)"],
+        }
+        for rule, expected in cases.items():
+            with self.subTest(rule):
+                program = f"{facts} {rule} #show a/1. #show b(1) : b(1). #show r/1."
+                models = self.get_models(program)
+                self.assertCountEqual(
+                    [" ".join(sorted(model.split())) for model in models], expected
+                )
+
+    def test_functions_in_heads_bind_variables(self):
+        """Functions in bounds, tuples and values bind variables of assigned functions."""
+        cases = {
+            "bound": ("g(1) := 1. { f(X) := 1 } = g(X).", ["f(1)=1"]),
+            "undefined bound": (
+                "{ g(1) := 1 }. g(X) >= { f(X) := Y : Y = 1..2 }.",
+                ["", "", "f(1)=1", "f(1)=2"],
+            ),
+            "undefined arithmetic": (
+                "g(1) := 1. g(2) := a. { f(X) := 1 } = g(X)+0.",
+                ["f(1)=1"],
+            ),
+            "interval": ("g(1,2) := 1. { f(X) := 1 } = g(X,1..2).", ["f(1)=1"]),
+            "tuple": (
+                "g(1) := 10. #count{ g(X) : f(X) := 1 } >= 0.",
+                ["", "f(1)=1"],
+            ),
+            "tuple with condition": (
+                "g(1) := 10. q(1..2). #count{ g(X),Y : f(X,Y) := 1 : q(Y) } >= 1.",
+                ["f(1,1)=1", "f(1,2)=1", "f(1,1)=1 f(1,2)=1"],
+            ),
+            "bound with a computed value": (
+                "g(1,1) := 1. q(3). { f(X) := 1 } = g(X,N*N) :- N = #count{ Y : q(Y) }.",
+                ["f(1)=1"],
+            ),
+            "value with a variable of the body": (
+                "{ g(1) := 2 }. { h(10,4) := 9 }. { f(A) := h(A,Y*Y) } :- g(X) = Y.",
+                ["", "", "", "", "f(10)=9"],
+            ),
+            "tuple with a variable of the body": (
+                "{ g(1) := 2 }. h(10,4) := 9. "
+                "#count{ h(A,Y*Y) : f(A) := 1 } >= 1 :- g(X) = Y.",
+                ["", "f(10)=1"],
+            ),
+            "unique value": ("g(1) := 1. 1 <= { f(X) := 1..2 } <= g(X)+1.", 2),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                models = [
+                    " ".join(part for part in model.split() if part[0] == "f")
+                    for model in self.get_models(program)
+                ]
+                if isinstance(expected, int):
+                    self.assertEqual(len(models), expected)
+                else:
+                    self.assertCountEqual(models, expected)
+
+    def test_literals_that_bind_variables(self):
+        """Literals bind the variables of auxiliary rules wherever they do in clingo."""
+        cases = {
+            "negated atom in a set aggregate": (
+                "f(1) := 10. a(N) :- N = { not p(f(X)) : not q(X*X) }.",
+                ["a(1)"],
+            ),
+            "doubly negated atom in a set aggregate": (
+                "f(1) := 10. a(N) :- N = { not not p(f(X)) : not q(1..X) }.",
+                ["a(0)"],
+            ),
+            "pool with a local variable": (
+                "d(1;2). p(1,1). p(2,1). a(X) :- d(X), not p((X;X*X),Y).",
+                ["a(2)"],
+            ),
+            "aggregate with two bounds": (
+                "r(4,1). q(1;2). a(X,N,M) :- r(N*N,X), M = #count{ Z : q(Z) } = 2, "
+                "N = #count{ Y : q(Y), not p(X+M+Y) }.",
+                ["a(1,2,2)"],
+            ),
+            "classical negation": (
+                "-r(4,1). q(1;2). a(X,N) :- -r(N*N,X), N = #count{ Y : q(Y), not p(X+Y) }.",
+                ["a(1,2)"],
+            ),
+            "predicate with the name of a function": (
+                "f(N,X) := 1 :- q(N), q(X). f(4,1). q(1;2). "
+                "a(X,N) :- f(N*N,X), N = #count{ Y : q(Y), not p(X+Y) }.",
+                ["a(1,2)"],
+            ),
+        }
+        for name, (program, expected) in cases.items():
+            with self.subTest(name):
+                show = " ".join(f"#show a/{arity}." for arity in (1, 2, 3))
+                models = self.get_models(f"{program} {show} #defined p/1. #defined q/1.")
+                self.assertEqual(models, expected)
+
     def test_coloring_prefix(self):
         """The coloring example solves with a custom prefix too."""
         coloring = EXAMPLES[7]

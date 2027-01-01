@@ -507,10 +507,26 @@ class TestNegatedConditions(unittest.TestCase):
             "partly the same literals": (
                 "a(X,Z) :- e(X,Y), g(Y,Z), h(Z,W), c(W), not p(X..Z), not p(Z..W).",
                 f"""
-                a(X,Z) :- AUX1(W,X,Z); c(W); not AUX2(X,Z); not AUX3(W,Z).
-                AUX1(W,X,Z) :- e(X,Y); g(Y,Z); h(Z,W).
-                AUX2(X,Z) :- AUX1(*,X,Z); {interval.format("X..Z", 0, 1)}
+                a(X,Z) :- AUX1(X,Z); h(Z,W); c(W); not AUX2(X,Z); not AUX3(W,Z).
+                AUX1(X,Z) :- e(X,Y); g(Y,Z).
+                AUX2(X,Z) :- h(Z,*); AUX1(X,Z); {interval.format("X..Z", 0, 1)}
                 AUX3(W,Z) :- g(*,Z); h(Z,W); c(W); {renamed.format("Z..W", 2, 3)}
+                """,
+            ),
+            "overlapping literals": (
+                "a :- d(X), s(X), h(X,W), c(W), t(W), not p(X..1), not p(W..1).",
+                """
+                a :- AUX1(W,X); c(W); t(W); not AUX2(X); not AUX3(W).
+                AUX1(W,X) :- d(X); s(X); h(X,W).
+                AUX2(X) :- AUX1(*,X); p(Y): Y=X..1; __A_1=X..1; X<=1; __A_0=(1*__A_1+0,).
+                AUX3(W) :- h(*,W); c(W); t(W); p(Y): Y=W..1; __A_3=W..1; W<=1; __A_2=(1*__A_3+0,).
+                """,
+            ),
+            "independent variables": (
+                "a(X,Y,Z) :- d(X), e(X,Y), g(X,Z), h(Y,Z), not p(X..1).",
+                """
+                a(X,Y,Z) :- d(X); e(X,Y); g(X,Z); h(Y,Z); not AUX1(X).
+                AUX1(X) :- d(X); e(X,*); g(X,*); p(Y2): Y2=X..1; __A_1=X..1; X<=1; __A_0=(1*__A_1+0,).
                 """,
             ),
             "aggregate and condition": (

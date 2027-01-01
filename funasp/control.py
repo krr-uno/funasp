@@ -64,23 +64,22 @@ class Control:
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
         self._clingcon = clingcon
         self._theories: list[ast.statements.StatementTheory] = []
-        self._clingcon_theories: list[ast.statements.StatementTheory] = []
         #: The theory in use, which is None for programs without constraints.
         self._theory: Theory | None = None
 
-    def _set_up_clingcon(
+    def _required_theory(
         self,
         statements: Sequence[Statement],
         definitions: Sequence[ast.statements.StatementTheory],
-    ) -> None:
-        """Register clingcon if the statements have constraints of clingcon."""
+    ) -> Theory | None:
+        """Return the theory object if the program has constraints of clingcon."""
+        if self._theory is not None:
+            return self._theory
         clingcon = self._clingcon or create_clingcon(self.library)
         defined = [*self._theories, *definitions]
-        if uses_clingcon(statements, defined, clingcon is not None):
-            assert clingcon is not None
-            self._clingcon_theories = clingcon_definition(self.library)
-            clingcon.register(self.clingo_control)
-            self._theory = clingcon
+        if not uses_clingcon(statements, defined, clingcon is not None):
+            return None
+        return clingcon
 
     def _join(self, statements: Sequence[Statement]) -> None:
         """Rewrite parsed statements and add them to the underlying clingo control."""
@@ -89,8 +88,7 @@ class Control:
             for statement in statements
             if isinstance(statement.original, ast.statements.StatementTheory)
         ]
-        if self._theory is None:
-            self._set_up_clingcon(statements, definitions)
+        theory = self._required_theory(statements, definitions)
         rewrite_ctx = RewriteContext(
             self.library,
             self.prefix,
@@ -100,8 +98,8 @@ class Control:
             show_assignments=self._show_assignments,
             is_complete=self._is_complete,
             theories=self._theories,
-            theory=self._theory,
-            theory_definitions=self._clingcon_theories,
+            theory=theory,
+            theory_definitions=clingcon_definition(self.library) if theory else (),
             integer_functions=self._integer_functions,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
@@ -109,6 +107,10 @@ class Control:
         for wrapper in rewritten:
             for statement in wrapper.rewritten:
                 program.add(statement)
+        if theory is not None and self._theory is None:
+            # A call that fails to rewrite its program must not register clingcon.
+            theory.register(self.clingo_control)
+            self._theory = theory
         self.clingo_control.join(program)
         self._rewritten_programs.append(
             "\n".join(str(s) for wrapper in rewritten for s in wrapper.rewritten)

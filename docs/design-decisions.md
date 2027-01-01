@@ -176,6 +176,13 @@ l(N) :- N = #count{ X : not p(f(X)+1), q(X) }. % l(3), since the tuples are expl
 - `&sum{ x : not p(1..2) }` counts `x` once for each value that is not in `p`, as clingcon does
   and as the pool `not p(1;2)` does. If the interval is empty, `x` counts once.
 
+## A program's own theory atoms
+
+A pool of argument lists in the name stands for several atoms, as in clingo and as for other
+atoms: `a :- &p(1;2) { x }.` stands for two rules, and `not &p(1;2) { x }` holds if one of the
+atoms does not. Constraints of clingcon have no arguments, so that pools are rejected there, as
+in `&sum(1;2) { x } <= 3`.
+
 ## The option `--prefix-fun`
 
 Any prefix is accepted, also one like `f` that collides with predicates of the program. Avoiding

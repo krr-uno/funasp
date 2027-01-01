@@ -99,10 +99,17 @@ class TestTheoryAtoms(unittest.TestCase):
             )
 
     def test_pooled_name(self):
-        """A pool of argument lists is rejected, as in clingo."""
-        with self.assertRaises(RewritingException) as context:
-            self.control("&p(1;2){ a }.")
-        self.assertIn("cannot be pooled", str(context.exception))
+        """A pool of argument lists stands for several atoms, as in clingo."""
+        cases = {
+            "&p(1;2){a}. q(X) :- &p(X){a}, X = 1..2.": ["q(1) q(2)"],
+            "f:=2. &p(1;f,3){a}. q :- &p(1){a}. r :- &p(2,3){a}.": ["q r f=2"],
+            "&p(1){a}. q :- &p(1;2){a}.": ["q", "q"],
+            "&p(1;3){a}. q :- not &p(1;3){a}.": [""],
+            "f:=3. &p(1){a}. q :- not &p(1;f,2){a}.": ["f=3", "q f=3"],
+        }
+        for program, expected in cases.items():
+            with self.subTest(program):
+                self.assertEqual(self.models(program), expected)
 
     def models(self, program: str) -> list[str]:
         """Return the sorted answer sets of a program."""

@@ -91,6 +91,7 @@ such an equation ``f(X) = FUN`` is added.
 """
 
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence, TypeIs
 
@@ -104,7 +105,10 @@ from funasp.ast._rewritings.literals import (
     is_intensional_term,
     unnest_functions,
 )
-from funasp.ast._rewritings.negated_literals import negate_as_conditional
+from funasp.ast._rewritings.negated_literals import (
+    negate_as_conditional,
+    restore_negation,
+)
 from funasp.ast._rewritings.pools import PoolExpander, is_counted_by_variables
 from funasp.ast._rewritings.shared_variables import share_equations
 from funasp.ast._rewritings.theory_atoms import (
@@ -700,7 +704,10 @@ class ConditionLifter:
             variables = _variables([term])
             if not is_exact:
                 return variables, variables
-            return variables, self.bound_variables(term, is_value=True, linear=True)
+            # Nothing binds an anonymous variable, as in ``X = _``.
+            return collect_variables(term), self.bound_variables(
+                term, is_value=True, linear=True
+            )
 
         for literal in literals:
             if not isinstance(literal, ast.literals.LiteralComparison):
@@ -757,14 +764,24 @@ class ConditionLifter:
         """Return the variables that a body aggregate surely binds, like ``X`` in ``X+1 = #sum{...}``."""
         if isinstance(literal, ast.body.BodyTheoryAtom):
             return set()
-        possible = self._guard_variables(literal)
-        return possible.intersection(
-            *(
-                self.bound_variables(guard.term, is_value=True, linear=True)
-                for guard in (literal.left, literal.right)
-                if guard and guard.relation == ast.literals.Relation.Equal
-            )
+        bound = (
+            self.bound_variables(guard.term, is_value=True, linear=True)
+            for guard in (literal.left, literal.right)
+            if guard and guard.relation == ast.literals.Relation.Equal
         )
+        # Each equation suffices, as in ``N = #count{...} = 2``.
+        return self._guard_variables(literal) & set[str]().union(*bound)
+
+    def variables_bound_by(self, body: Iterable[ast.body.BodyLiteral]) -> set[str]:
+        """Return the named variables that are surely bound by the given body."""
+        literals: list[ast.literals.Literal] = []
+        bound: set[str] = set()
+        for literal in body:
+            if is_positive(literal):
+                literals.append(literal.literal)
+            elif isinstance(literal, _Aggregate):
+                bound |= self._bound_by_guards(literal)
+        return self._closure(literals, bound) - {"_"}
 
     def _binding_literals(
         self,
@@ -802,7 +819,9 @@ class ConditionLifter:
         assert selection is not None
         chosen, assignments = selection
         joined, atom = self._join(
-            [lit for lit in chosen if id(lit) in sources], sources
+            [lit for lit in chosen if id(lit) in sources],
+            sources,
+            _variables([literal]),
         )
         return [
             *(
@@ -836,12 +855,65 @@ class ConditionLifter:
                 self.library, node.location, "_", anonymous=True
             )
 
-        return literal.transform(self.library, project) or literal
+        atom: Any = literal.atom
+        positive = positive_atom(atom)
+        # The predicate may have the name of a function.
+        new = (
+            positive.transform(self.library, project)
+            if isinstance(positive, ast.terms.TermFunction)
+            else None
+        )
+        if new is None:
+            return literal
+        if positive is not atom:
+            new = atom.update(self.library, right=new)
+        return literal.update(self.library, atom=new)
+
+    def _independent_atom(
+        self,
+        atoms: Sequence[ast.literals.Literal],
+        sources: Mapping[int, ast.body.BodySimpleLiteral],
+        needed: set[str],
+    ) -> ast.literals.Literal | None:
+        """
+        Return an atom that could make a relation joining the atoms too large, if any.
+
+        For ``X``, this is ``e(X,Y)`` or ``g(X,Z)`` in ``a(X,Y,Z) :- d(X), e(X,Y), g(X,Z), r(Y,Z).``
+        The relation ``AUXi(X,Y,Z)`` would have all pairs of ``Y`` and ``Z`` for each ``X``,
+        also where ``r(Y,Z)`` does not hold, while a rule with copies ignores ``Y`` and ``Z``.
+
+        Such an atom has a variable that only occurs in the rest of the statement, and
+        it shares no variable with the other atoms that the relation leaves out.
+        """
+        outside = self._variables_outside({id(sources[id(atom)]) for atom in atoms})
+        for atom in atoms:
+            own = _variables([atom])
+            others = _variables(other for other in atoms if other is not atom)
+            if (
+                (own & outside) - others - needed
+                and own & others <= outside
+                and not others & outside <= own
+            ):
+                return atom
+        return None
+
+    def _variables_outside(self, replaced: Collection[int]) -> set[str]:
+        """Return the variables of the statement without some literals of its body."""
+        assert isinstance(self.statement, StatementWithBody)
+        others = [lit for lit in self.body if id(lit) not in replaced]
+        return _variables(
+            [
+                self.statement.update(self.library, body=others),
+                *self.equations,
+                *self.local_equations,
+            ]
+        )
 
     def _join(
         self,
         literals: list[ast.literals.Literal],
         sources: Mapping[int, ast.body.BodySimpleLiteral],
+        needed: set[str],
     ) -> tuple[set[int], list[ast.body.BodySimpleLiteral]]:
         """
         Return an auxiliary atom for literals of the body that would be copied.
@@ -850,7 +922,9 @@ class ConditionLifter:
         ``AUXi(X,Z) :- e(X,Y), g(Y,Z).`` if ``Y`` does not occur elsewhere. The atom
         also replaces the literals in the statement, so that they are joined only
         once. This pays off if a shared variable is left out or if there are at least three
-        literals besides comparisons. Otherwise, the literals are copied.
+        literals besides comparisons. Otherwise, the literals are copied. The ``needed``
+        variables are the ones to bind. Atoms that would only add other variables are
+        copied as well (see :meth:`_independent_atom`).
 
         The result also contains the identities of the literals that are replaced.
         """
@@ -865,30 +939,41 @@ class ConditionLifter:
             if not isinstance(lit, ast.literals.LiteralComparison)
             and _variables([lit]) <= self.bound_variables(lit, linear=True)
         ]
-        bound = _variables(atoms)
-        literals = [
-            lit
-            for lit in literals
-            if lit in atoms
-            or isinstance(lit, ast.literals.LiteralComparison)
-            and all(g.relation != ast.literals.Relation.Equal for g in lit.right)
-            and _variables([lit]) <= bound
-        ]
+
+        if len(atoms) < 2:
+            return set(), []
+
+        def restricting(
+            selected: Sequence[ast.literals.Literal],
+        ) -> list[ast.literals.Literal]:
+            """Return the selected atoms and the comparisons over their variables."""
+            bound = _variables(selected)
+            return [
+                lit
+                for lit in literals
+                if any(lit is atom for atom in selected)
+                or isinstance(lit, ast.literals.LiteralComparison)
+                and all(g.relation != ast.literals.Relation.Equal for g in lit.right)
+                and _variables([lit]) <= bound
+            ]
+
+        # An atom for more literals, which another literal needs, is used as well.
+        candidates = restricting(atoms)
+        key = frozenset(id(sources[id(lit)]) for lit in candidates)
+        for other, atom in self.joined.items():
+            if key <= other:
+                return set(map(id, candidates)), [atom]
+        while (left_out := self._independent_atom(atoms, sources, needed)) is not None:
+            atoms = [lit for lit in atoms if lit is not left_out]
         count = len(atoms)
         if count < 2:
             return set(), []
+        literals = restricting(atoms)
         replaced = [sources[id(lit)] for lit in literals]
         key = frozenset(map(id, replaced))
-        # An atom for more literals, which another literal needs, is used as well.
-        for other, atom in self.joined.items():
-            if key <= other:
-                return set(map(id, literals)), [atom]
-            if key & other and not other < key:
-                return set(), []
-        assert isinstance(self.statement, StatementWithBody)
-        others = [lit for lit in self.body if id(lit) not in key]
-        outside = _variables([self.statement.update(self.library, body=others)])
-        outside |= _variables([*self.equations, *self.local_equations])
+        if any(key & other and not other < key for other in self.joined):
+            return set(), []
+        outside = self._variables_outside(key)
         variables = _variables(literals)
         # Clingo itself leaves out variables that occur in a single literal.
         occurrences = Counter(name for lit in literals for name in _variables([lit]))
@@ -1306,12 +1391,17 @@ class ConditionLifter:
         positive = literal.update(self.library, sign=ast.literals.Sign.NoSign)
         variables = _variables([literal]).difference(local)
         entries = PoolExpander(self.library).expand(positive)
-        # The rules added for an interval need the binding literals themselves.
-        has_interval = any(map(has_several_values, entries))
         bound = set[str]().union(*map(self.bound_variables, entries))
+        # The entries with an interval or a local variable get rules of their own.
+        needs_binding = not variables <= bound or any(
+            has_several_values(entry)
+            or not _variables([entry]) <= variables
+            and not _variables([entry]) & variables <= self.bound_variables(entry)
+            for entry in entries
+        )
         binding = (
             self._binding_literals(literal, condition, body)
-            if variables and (has_interval or not variables <= bound)
+            if variables and needs_binding
             else []
         )
         rule_body: list[ast.body.BodyLiteral] = []
@@ -1553,7 +1643,8 @@ class ConditionLifter:
         """
         Turn ``#false : r(X+1)`` into ``not AUXi(X)`` if positive dependencies matter.
 
-        Literals like ``#false : r(X)`` become ``not r(X)`` at the end of the rewriting.
+        Literals like ``#false : r(X)`` become ``not r(X)`` at the end of the rewriting
+        if the rest of the body surely binds ``X``.
         """
         if (
             not self.context.has_conditional_heads
@@ -1568,7 +1659,10 @@ class ConditionLifter:
         if (
             not local
             and not self._has_function(literal)
-            and not _has_partial_arithmetic(literal)
+            and (
+                not isinstance(literal, ast.literals.LiteralSymbolic)
+                or restore_negation(self.library, node, self.variables_bound_by(body))
+            )
         ):
             return None
         negated = literal.update(self.library, sign=ast.literals.Sign.Single)
@@ -1643,7 +1737,12 @@ class ConditionLifter:
                 and not is_test_for_value(literal)
             )
             transformer.unnest(literal)
-        elif literal is not None and literal.sign == ast.literals.Sign.NoSign:
+        elif literal is not None and (
+            literal.sign == ast.literals.Sign.NoSign
+            # Negated atoms in set aggregates are not lifted.
+            or isinstance(element, ast.aggregates.SetAggregateElement)
+            and isinstance(literal, ast.literals.LiteralSymbolic)
+        ):
             transformer.unnest(literal)
         return [
             equation.update(self.library, sign=ast.literals.Sign.NoSign)
