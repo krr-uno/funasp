@@ -6,7 +6,7 @@ plain clingo AST with prefixed atoms (``a := 1`` becomes ``Fa(1)``). This
 pipeline turns that purely syntactic encoding into a semantically correct
 ASP program, mirroring the old FASP-node pipeline:
 
-1. Per statement: move doubly negated atoms from the head to the body, expand pools, rewrite ``#some`` assignments, normalize aggregate
+1. Per statement: move negated atoms from the head to the body, expand pools, rewrite ``#some`` assignments, normalize aggregate
    assignments, rewrite negated body literals, and collect intensional function
    signatures, the names of constants, and the declarations of integer functions.
    Then rename program parameters that have the name of a function.
