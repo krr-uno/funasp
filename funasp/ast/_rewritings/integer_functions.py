@@ -271,11 +271,34 @@ def _check_constraint(context: RewriteContext, atom: TheoryAtom) -> None:
         ):
             node.visit(visit)
 
+    def visit_variable(node: Any) -> None:
+        """Check the right side of ``&dom``, which has to be the name of a variable."""
+        function = theory_term_signature(node)
+        # Clingcon fails if the value of an integer function takes the place of the name.
+        if function in context.intensional_functions and (
+            function not in context.integer_functions
+            or function in context.constrained_functions
+        ):
+            assert function is not None
+            message = (
+                f"function '{function.name}\\{function.arity}' cannot occur on the right "
+                "of '&dom', which has to be a variable of clingcon"
+            )
+            errors.append(SemanticError(node.location, message))
+        if isinstance(
+            node,
+            ast.theory.TheoryTermUnparsed
+            | ast.theory.UnparsedElement
+            | ast.theory.TheoryRightGuard,
+        ):
+            node.visit(visit_variable)
+
     for element in atom.elements:
         for term in element.tuple:
             visit(term)
     if atom.right is not None:
-        visit(atom.right)
+        is_domain = theory_atom_signature(atom) == SymbolSignature("dom", 0)
+        (visit_variable if is_domain else visit)(atom.right)
     if errors:
         raise RewritingException(errors)
 

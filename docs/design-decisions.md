@@ -46,7 +46,7 @@ The rewriting uses one auxiliary rule for each such literal. It must never copy 
 each value or alternative, since several literals in a body would then give exponentially many
 rules.
 
-### Variables that only occur in a negated literal are local to it
+### Variables that only occur in negated literals are local to each of them
 
 `s :- not p(X).` is **safe** and means that there is no `X` with `p(X)`, as in the paper's
 translation. Clingo rejects it. A global variable still has to be bound elsewhere:
@@ -54,8 +54,13 @@ translation. Clingo rejects it. A global variable still has to be bound elsewher
 ```prolog
 s :- not p(X).                       % accepted
 a(X) :- q(X), not p(X,Y).            % accepted, Y is local
+b :- not p(X), not q(X).             % accepted: no X is in p, and no X is in q
 t(X) :- not p(X).                    % rejected as unsafe
 ```
+
+In the rule for `b`, each literal has its own `X`. The same holds for a variable that only
+occurs in negated literals, conditional literals and elements of aggregates, as in
+`c :- not p(X), #count{ X : q(X) } = 1.`
 
 There are four limits:
 

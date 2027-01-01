@@ -20,6 +20,22 @@ def is_cost(symbol: Symbol) -> bool:
     return symbol.match(COST_NAME, 1)
 
 
+def is_function_atom(symbol: Symbol, prefix: str) -> bool:
+    """
+    Return whether a symbol has the form of an atom ``Ff(t,v)`` for the prefix ``F``.
+
+    Prefixes like ``p`` can also start the names of predicates. Those without arguments,
+    with a sign, or with the prefix as their name do not represent functions.
+    """
+    return (
+        symbol.type == SymbolType.Function
+        and symbol.is_positive
+        and symbol.name.startswith(prefix)
+        and len(symbol.name) > len(prefix)
+        and len(symbol.arguments) >= 1
+    )
+
+
 @dataclass(frozen=True, slots=True, order=True)
 class FunctionSymbol:
 
@@ -51,7 +67,7 @@ class FunctionSymbol:
             return cls(function.string, value)
         if function.type != SymbolType.Function or not function.is_positive:
             return cls(str(function), value)
-        return cls(function.name, value, function.arguments)
+        return cls(function.name, value, tuple(function.arguments))
 
     @classmethod
     def from_symbol(cls, symbol: Symbol, prefix_len: int = 1) -> Self:
@@ -73,7 +89,7 @@ class FunctionSymbol:
         assert len(symbol.arguments) >= 1
 
         name = symbol.name[prefix_len:]
-        args = symbol.arguments[:-1]
+        args = tuple(symbol.arguments[:-1])
         return_value = symbol.arguments[-1]
         return cls(name, return_value, args)
         # return cls(

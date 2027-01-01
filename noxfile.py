@@ -31,8 +31,6 @@ INTEGRATION_TESTS = {
 TESTS = [test for test in TESTS if str(test) not in SLOW_TESTS]
 FTESTS = [test for test in TESTS if str(test) not in INTEGRATION_TESTS]
 
-SLOW_TESTS = [*TESTS, *SLOW_TESTS]
-
 COVERAGE_OMIT = ["tests/*"]
 
 
@@ -120,15 +118,13 @@ def format(session):
     check = "check" in session.posargs
 
     autoflake_args = [
-        "--in-place",
-        "--imports=clingo",
+        "--check-diff" if check else "--in-place",
+        "--remove-all-unused-imports",
         "--ignore-init-module-imports",
         "--remove-unused-variables",
         "-r",
         PROJECT_NAME,
     ]
-    if check:
-        autoflake_args.remove("--in-place")
     session.run("autoflake", *autoflake_args)
 
     isort_args = ["--profile", "black", PROJECT_NAME]

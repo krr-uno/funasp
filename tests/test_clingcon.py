@@ -315,6 +315,14 @@ class TestClingcon(unittest.TestCase):
         list(control.solve(on_stats=lambda _, accu: keys.extend(accu)))
         self.assertIn("Clingcon", keys)
 
+    def test_statistics_without_callback(self):
+        """The statistics of clingcon are also added to those of the control."""
+        control = Control(Library(), ["0", "--stats"])
+        control.parse_string("&dom{0..3}=x.")
+        control.ground()
+        self.assertEqual(len(list(control.solve())), 4)
+        self.assertIn("Clingcon", control.clingo_control.stats["user_accu"])
+
     def test_variable_names(self):
         """Variables can also be tuples and strings or have a sign."""
         self.assertEqual(
@@ -330,6 +338,11 @@ class TestClingcon(unittest.TestCase):
             "f(1):=1. &int{f\\1}.\n&sum{f({a})}=1.": "2:6-12: error: invalid arguments",
             "f:=1.\n&sum{x} <= 2*f.": "2:14-15: error: function 'f\\0' must be an integer",
             "g(1):=1.\na :- not &sum{(g(1)+1)*x} = 1.": "2:16-20: error: function 'g\\1'",
+            "v:=x.\n&dom{1..2} = v.": "2:14-15: error: function 'v\\0' cannot occur on "
+            "the right of '&dom'",
+            "&int{v\\1}. v(1):=1.\n&dom{1..2} = v(1).": "2:14-18: error: function 'v\\1' "
+            "cannot occur on the right of '&dom'",
+            "l:=1.\n&dom{l..2} = x.": "2:6-7: error: function 'l\\0' must be an integer",
         }
         for program, expected in cases.items():
             with self.subTest(program):
@@ -434,6 +447,10 @@ class TestWithoutClingcon(unittest.TestCase):
                 str(context.exception),
             )
             self.assertIn("not installed", str(context.exception))
+            # Clingcon for clingo 6 does not define this atom.
+            with self.assertRaises(RuntimeError) as context:
+                funasp_models("&heuristic{x}=1.")
+            self.assertNotIn("clingcon", str(context.exception))
             code = main(["--outf=3", str(ROOT / "examples" / "family.lp")])
             self.assertEqual(code, 10)
 

@@ -212,12 +212,10 @@ class Control:
             self._result = handle.get()
 
     @staticmethod
-    def _with_theory_statistics(
-        theory: Theory, on_stats: _OnStats | None
-    ) -> _OnStats | None:
+    def _with_theory_statistics(theory: Theory, on_stats: _OnStats | None) -> _OnStats:
         """Let the theory add its statistics before they are passed to a callback."""
         if on_stats is None:
-            return None
+            return theory.on_stats
 
         def callback(
             step: clingo_funasp.stats.Stats, accu: clingo_funasp.stats.Stats
@@ -236,6 +234,7 @@ class Control:
         """
         Main function to be called after parsing and grounding.
         """
+        self.library.function_prefix = self.prefix
         self.clingo_control.main(self._theory)
 
     def get_rewritten_program(self) -> str:

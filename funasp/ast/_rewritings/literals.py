@@ -10,7 +10,7 @@ from functools import singledispatchmethod
 from typing import Any, List, Set, TypeVar
 
 from clingo_funasp import ast, symbol
-from clingo_funasp.core import Library, Location
+from clingo_funasp.core import Library
 from clingo_funasp.symbol import Symbol
 
 from funasp.ast._rewritings.types import SymbolSignature

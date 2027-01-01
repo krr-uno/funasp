@@ -44,14 +44,19 @@ assigns
 ### Variables
 
 **Local variable**:
-A variable that only occurs in one element of an aggregate or choice, one conditional
-literal, or one negated literal. In `s :- not p(X).`, `X` is local, so the rule is safe
-and means "there is no `X` with `p(X)`".
+A variable that only occurs in scopes of their own: elements of aggregates or choices,
+conditional literals, and body literals `not A` where `A` is an atom or a comparison. It
+is local to each of them, so equal names in two scopes are different variables. In
+`s :- not p(X).`, `X` is local, so the rule is safe and means "there is no `X` with
+`p(X)`". Likewise, `s :- not p(X), not q(X).` means "there is no `X` with `p(X)` and no
+`X` with `q(X)`".
 _Avoid_: unsafe variable
 
 **Global variable**:
-Any other variable. It must be bound by the rule, e.g., by a positive atom or as an
-argument of a function outside of `not`.
+Any other variable, i.e., one that also occurs outside of these scopes, e.g., in a
+positive literal, in the head, or in the bound of an aggregate. It has the same value in
+the whole rule and must be bound by the rule, e.g., by a positive atom or as an argument of
+a function outside of `not`.
 
 ### Assignments and rules
 

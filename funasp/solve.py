@@ -4,7 +4,12 @@ from clingo_funasp import solve
 from clingo_funasp.symbol import Symbol, SymbolType
 
 from funasp.core import is_auxiliary_name
-from funasp.symbol import FunctionSymbol, is_assignment, is_cost
+from funasp.symbol import (
+    FunctionSymbol,
+    is_assignment,
+    is_cost,
+    is_function_atom,
+)
 
 
 class Model:
@@ -62,7 +67,7 @@ class Model:
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type != SymbolType.Function
             or not (
-                symbol.name.startswith(self.prefix)
+                is_function_atom(symbol, self.prefix)
                 or is_auxiliary_name(symbol.name, self.prefix)
                 or is_assignment(symbol)
                 or is_cost(symbol)
@@ -79,9 +84,10 @@ class Model:
         """
         Return the shown function assignments extracted from the underlying model.
 
-        With ``shown`` or ``theory``, this includes the variables of clingcon.
+        With ``shown`` or ``theory``, this includes the variables of clingcon. Each
+        assignment is listed once, even if it is represented by an atom and a term.
         """
-        return [
+        symbols = [
             (
                 FunctionSymbol.from_assignment(symbol)
                 if is_assignment(symbol)
@@ -89,9 +95,10 @@ class Model:
             )
             for symbol in self.clingo_model.symbols(shown, atoms, terms, theory)
             if symbol.type == SymbolType.Function
-            and (symbol.name.startswith(self.prefix) or is_assignment(symbol))
+            and (is_function_atom(symbol, self.prefix) or is_assignment(symbol))
             and not is_auxiliary_name(symbol.name, self.prefix)
         ]
+        return list(dict.fromkeys(symbols))
 
     def to_str(self, *, ordered: bool = False) -> str:
         """
