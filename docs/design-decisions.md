@@ -62,7 +62,7 @@ There are four limits:
 - A local variable in the bounds of an interval, as in `a(X) :- q(X), not p(X,X..Y).`, is unsafe.
 - A variable that only occurs in a negated constraint of clingcon, as in
   `c :- not &sum{ a(X+1) } <= 3.`, is unsafe as well, also if `a` is an integer function.
-- Literals with `not not` and negated aggregates bind no variables. For instance,
+- Literals with `not not`, except for atoms in constraints (see below), and negated aggregates bind no variables. For instance,
   `s(X) :- not not f(X) != 5.` and `r(X) :- not #count{ Y : q(Y) } = f(X).` are unsafe.
 - Negated comparisons bind no variables either: `s(X) :- not X != 1.` is unsafe, while clingo
   reads it as `X = 1`. This stays so for now, but may be revisited.
@@ -83,6 +83,12 @@ not not p(X+1) :- q(X).              % no answer set because of X = a; one in cl
 not p(X+1) :- q(X), X != 1.          % no effect, as in clingo
 not not p(X).                        % some X is in p, like :- not p(X).; unsafe in clingo
 ```
+
+The function in `not p(f(X)).` binds `X`, so the one in `:- not not p(f(X)).` does, too. This only
+holds for atoms in constraints and weak constraints, which derive nothing. For instance,
+`a(X) :- not not p(f(X)).` is unsafe. Binding `X` by `f(X)` in every rule would change answer sets:
+`f := 1 :- not not p(f).` with `p(1)` has the answer sets `f=1` and `f` undefined, but the former
+would be lost if the rule required `f` to be defined already.
 
 This is only about atoms. Comparisons follow the next section.
 

@@ -787,15 +787,40 @@ class TestNegatedConditions(unittest.TestCase):
                 with self.subTest(f"{sign} {rule}"):
                     models = self.models(f"{facts} {sign} {rule}.")
                     self.assertEqual(len(models), number)
-                    if sign == "not" and rule == "p(f(X))":
-                        # Here, the function only binds its variable in the head.
-                        continue
                     constraint = f":- {opposite} {atom}{', ' if body else ''}{body}."
                     self.assertCountEqual(self.models(f"{facts} {constraint}"), models)
         # The variable is local, as in ``:- not p(X).``
         self.assertEqual(len(self.models("{ p(1..2) }. not not p(X).")), 3)
         with self.assertRaises(RuntimeError):
             self.models("{ p(1..2) }. not p(X).")
+
+    def test_double_negation_in_constraints(self):
+        """Functions in doubly negated atoms bind variables if nothing is derived."""
+        self.assertRewritten(
+            "f(1) := 2. :- not not p(f(X)). :~ not not p(f(X)). [1,X]",
+            """
+            Ff(1,2).
+            MDF_f(1).
+            :- Ff(*,FUN); not not p(FUN).
+            :~ Ff(X,FUN); not not p(FUN). [1,X]
+            """,
+        )
+        constraint = ":- not not p(f(X), Y+1), q(Y), not r(X+1)."
+        self.assertEqual(
+            self.models("{ f(1) := 2 }. p(2,2). q(1;a). r(2). " + constraint),
+            ["p(2,2) q(1) q(a) r(2)", "p(2,2) q(1) q(a) r(2)\nf(1)=2"],
+        )
+        self.assertEqual(
+            self.models("{ f(1) := 2 }. p(2,2). q(1;a). r(3). " + constraint),
+            ["p(2,2) q(1) q(a) r(3)"],
+        )
+        # In a rule, the function would only be assigned if it is defined already.
+        self.assertCountEqual(
+            self.models("p(1). f := 1 :- not not p(f)."), ["p(1)", "p(1)\nf=1"]
+        )
+        for rule in ("a", "f(X) := 1", "a(X)", "{ a }"):
+            with self.subTest(rule), self.assertRaises(RuntimeError):
+                self.models(f"f(1) := 1. {rule} :- not not p(f(X)).")
 
     def test_negated_intervals_in_heads(self):
         """In a head, a negated literal with a condition holds for one of its values."""

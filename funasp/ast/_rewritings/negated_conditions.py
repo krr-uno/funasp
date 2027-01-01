@@ -7,9 +7,11 @@ value is not in ``p``. Inside a condition it cannot be unnested in place: in
 condition cannot contain a nested conditional literal. Hence, the literal is
 replaced by ``not AUXi(X)``, where the auxiliary rule ``AUXi(X) :- p(f(X)).``
 contains it positively. Doubly negated literals are treated in the same way,
-also directly in a rule or in the body of a weak constraint or directive: ``not not p(f(X))``
-becomes ``not not AUXi(X)``. Unnesting it in place would leave the variable for
-the value of ``f(X)`` unsafe. (Singly negated body literals are turned into
+also directly in a rule or in the body of a directive: ``not not p(f(X))``
+becomes ``not not AUXi(X)``. Unnesting it in place would make the rule depend positively
+on ``f(X)``: ``f := 1 :- not not p(f).`` could not assign ``f`` anymore. A constraint derives
+nothing, so that there ``:- not not p(f(X)).`` becomes ``:- f(X) = FUN, not not p(FUN).``, which
+also binds ``X``. The same applies to atoms in weak constraints. (Singly negated body literals are turned into
 conditional literals instead.)
 
 Arithmetic terms are partial functions, too: ``X+1`` is undefined if ``X`` is not
@@ -432,6 +434,31 @@ class ConditionLifter:
             and self.is_definedness_test(literal)
         )
 
+    def _is_unnested_in_place(self, literal: ast.body.BodySimpleLiteral) -> bool:
+        """
+        Return whether the functions in a literal like ``not not p(f(X))`` bind variables.
+
+        This is the case for atoms in constraints and weak constraints. They derive
+        nothing, so the equation ``f(X) = FUN`` in the body cannot be circular.
+        """
+        statement = self.statement
+        if isinstance(statement, ast.statements.StatementRule):
+            head = statement.head
+            derives_nothing = (
+                isinstance(head, ast.head.HeadSimpleLiteral)
+                and isinstance(head.literal, ast.literals.LiteralBoolean)
+                and not head.literal.value
+            )
+        else:
+            derives_nothing = isinstance(
+                statement, ast.statements.StatementWeakConstraint
+            )
+        return (
+            derives_nothing
+            and literal.literal.sign == ast.literals.Sign.Double
+            and isinstance(literal.literal, ast.literals.LiteralSymbolic)
+        )
+
     def bound_variables(
         self, node: AST, *, is_value: bool = False, linear: bool = False
     ) -> set[str]:
@@ -475,8 +502,8 @@ class ConditionLifter:
         """
         Return the equations that unnesting adds to the body for other functions.
 
-        These are the functions in the head, in the terms of a directive and in the
-        bounds of aggregates. The
+        These are the functions in the head, in the terms of a directive, in the bounds
+        of aggregates and in literals like ``not not p(f(X))`` of a constraint. The
         functions in positive body literals are bound by the literals themselves.
         """
         transformer = UnnestFunctionsInLiteralsTransformer(
@@ -510,6 +537,9 @@ class ConditionLifter:
                 literal.transform(self.library, transformer.unnest, outer=False)
             elif isinstance(literal, ast.terms.Term):
                 transformer.unnest(literal, outer=False)
+            elif isinstance(literal, ast.body.BodySimpleLiteral):
+                if self._is_unnested_in_place(literal):
+                    transformer.unnest(literal)
             elif isinstance(literal, ast.head.HeadSimpleLiteral):
                 if not self._requires_definedness(literal.literal):
                     transformer.unnest(literal)
@@ -1487,7 +1517,10 @@ class ConditionLifter:
             lifted = self._lift(node.literal, [], body)
             return node.update(self.library, literal=lifted)
         if isinstance(node, ast.body.BodySimpleLiteral):
-            if node.literal.sign != ast.literals.Sign.Double:
+            if (
+                node.literal.sign != ast.literals.Sign.Double
+                or self._is_unnested_in_place(node)
+            ):
                 return node
             lifted = self._rewrite_main(node.literal, [], body)
             return node.update(self.library, literal=lifted) if lifted else node
