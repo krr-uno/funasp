@@ -71,14 +71,20 @@ CLINGCON_ATOMS = {
 _OWN_PREFIX = "__own_"
 
 
-def theory_atom_signature(atom: TheoryAtom) -> SymbolSignature:
-    """Return the name and arity of a theory atom."""
+def theory_atom_signatures(atom: TheoryAtom) -> list[SymbolSignature]:
+    """Return the names and arities of a theory atom, one for each entry of a pool."""
     name = atom.name
     assert isinstance(name, ast.terms.TermFunction)
-    if len(name.pool) != 1:
-        message = "names of theory atoms cannot be pooled"
-        raise RewritingException([SemanticError(atom.location, message)])
-    return SymbolSignature(name.name, len(name.pool[0].arguments))
+    return [SymbolSignature(name.name, len(entry.arguments)) for entry in name.pool]
+
+
+def theory_atom_signature(atom: TheoryAtom) -> SymbolSignature:
+    """
+    Return the name and arity of a theory atom.
+
+    If an atom under ``not`` still has a pool like ``&p(1;2)``, this is the first entry.
+    """
+    return theory_atom_signatures(atom)[0]
 
 
 def is_clingcon_atom(context: RewriteContext, signature: SymbolSignature) -> bool:
@@ -189,7 +195,8 @@ class TheoryAtomUnnester:
                 term, ast.terms.TermBinaryOperation | ast.terms.TermUnaryOperation
             )
             or is_number(term)
-            or has_several_values(term)
+            # An interval in the argument of a function goes to its equation.
+            or has_several_values(self._transformer().unnest(term, outer=False) or term)
         ):
             return None
         term = transformer.unnest(term, outer=False) or term

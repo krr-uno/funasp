@@ -16,7 +16,8 @@ from clingo_funasp.theory import Theory
 from funasp.ast import Statement
 from funasp.ast._rewritings.theory_atoms import (
     CLINGCON_ATOMS,
-    theory_atom_signature,
+    TheoryAtom,
+    theory_atom_signatures,
     theory_atoms,
 )
 from funasp.ast._rewritings.types import SymbolSignature
@@ -70,12 +71,19 @@ def uses_clingcon(
         for theory in theories
         for atom in theory.atoms
     }
-    atoms = [
-        atom
-        for statement in statements
-        for atom in theory_atoms(statement.original)
-        if theory_atom_signature(atom) in CLINGCON_ATOMS - defined
-    ]
+    atoms: list[TheoryAtom] = []
+    for statement in statements:
+        for atom in theory_atoms(statement.original):
+            signatures = theory_atom_signatures(atom)
+            if (
+                len(signatures) > 1
+                and signatures[0]._replace(arity=0) in CLINGCON_ATOMS
+                and not defined.issuperset(signatures)
+            ):
+                message = f"the name of a constraint cannot have a pool: '&{atom.name}'"
+                raise RewritingException([SemanticError(atom.location, message)])
+            if signatures[0] in CLINGCON_ATOMS - defined:
+                atoms.append(atom)
     if atoms and not is_installed:
         raise RewritingException(
             [

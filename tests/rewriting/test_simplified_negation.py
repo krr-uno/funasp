@@ -30,6 +30,11 @@ class TestSimplifiedNegation(unittest.TestCase):
                 "r(X,1*X+1) :- q(X); not p(1*X+1)."
             ),
             "r :- not p.": "r :- not p.",
+            "r(X) :- q(X), not -p(X,_).": "r(X) :- q(X); not -p(X,*).",
+            "r(X) :- q(X+1), not p(X).": "r(X) :- q(1*X+1); not p(X).",
+            "r(X) :- X+1 = #count{ Y : q(Y) }, not p(X).": (
+                "r(X) :- 1*X+1 = #count { Y: q(Y) }; not p(X)."
+            ),
         }
         for rule, expected in cases.items():
             with self.subTest(rule):

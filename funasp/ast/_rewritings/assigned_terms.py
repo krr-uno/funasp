@@ -43,7 +43,9 @@ rule does not imply:
   the element is added. Its local variables are renamed if they also occur in the body,
   where they may be local to an aggregate.
 - If a function in the assigned value has to bind variables of the arguments or the
-  body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
+  body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. The same applies to functions in the
+  bounds of a choice or head aggregate, as in ``{ f(X) := 1 } = g(X).``, and in the tuples of
+  a head aggregate. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
   to guess whether it holds.
 
 The rule is weaker if the body gets values from functions, as in
@@ -69,7 +71,7 @@ It is only added if the program is complete, since rules added later may define 
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from clingo_funasp import ast, symbol
 
@@ -278,18 +280,43 @@ def _rename[T: AST](context: RewriteContext, node: T, names: dict[str, str]) -> 
     return rename(node) or node
 
 
-def _assignments(
-    head: AST,
-) -> Iterable[tuple[SymbolSignature, Any, Sequence[ast.literals.Literal]]]:
-    """Yield the signature, the arguments and the condition of each assignment."""
-    elements: list[tuple[ast.literals.Literal, Sequence[ast.literals.Literal]]] = []
+class _Assignment(NamedTuple):
+    """
+    An assignment in the head of a rule.
+
+    The ``arguments`` are the ones of the function followed by the assigned value. The
+    ``others`` are the terms in the bounds of a choice or head aggregate and in the tuple
+    of its element. The assignment only takes effect if they are defined.
+    """
+
+    function: SymbolSignature
+    arguments: Any
+    condition: Sequence[ast.literals.Literal] = ()
+    others: Sequence[ast.terms.Term] = ()
+
+
+def _assignments(head: AST) -> Iterable[_Assignment]:
+    """Yield the assignments in a head."""
+    elements: list[
+        tuple[
+            ast.literals.Literal,
+            Sequence[ast.literals.Literal],
+            Sequence[ast.terms.Term],
+        ]
+    ] = []
     if isinstance(head, ast.head.HeadSimpleLiteral):
-        elements.append((head.literal, ()))
+        elements.append((head.literal, (), ()))
     elif isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate):
+        bounds = [guard.term for guard in (head.left, head.right) if guard is not None]
         elements.extend(
-            (element.literal, element.condition) for element in head.elements
+            (
+                element.literal,
+                element.condition,
+                [*bounds, *getattr(element, "tuple", ())],
+            )
+            for element in head.elements
         )
-    for literal, condition in elements:
+    for literal, condition, others in elements:
         if (
             isinstance(literal, ast.literals.LiteralSymbolic)
             and isinstance(atom := literal.atom, ast.terms.TermFunction)
@@ -298,7 +325,7 @@ def _assignments(
             name = atom.name[len(PARSER_PREFIX) :]
             for entry in atom.pool:
                 signature = SymbolSignature(name, len(entry.arguments) - 1)
-                yield signature, entry.arguments, condition
+                yield _Assignment(signature, entry.arguments, condition, others)
 
 
 def _auxiliary_atom(
@@ -348,8 +375,12 @@ def _split_body(
     value, the other literals suffice to tell whether ``f(X)`` is assigned.
     """
     used: set[str] = set()
-    for _, (*arguments, value), condition in _assignments(statement.head):
-        functions = _intensional_functions(context, value)
+    for _, (*arguments, value), condition, others in _assignments(statement.head):
+        functions = [
+            function
+            for term in (value, *others)
+            for function in _intensional_functions(context, term)
+        ]
         used = used.union(*map(collect_variables, [*arguments, *condition, *functions]))
     remaining = list(statement.body)
     aggregates: list[ast.body.BodyLiteral] = []
@@ -358,12 +389,12 @@ def _split_body(
         if not variables:
             continue
         assert isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
-        others = [other for other in remaining if other is not literal]
-        nodes = [*literal.elements, *others]
+        rest = [other for other in remaining if other is not literal]
+        nodes = [*literal.elements, *rest]
         if (
             literal.left is None or literal.right is None
         ) and not variables & used.union(*map(collect_variables, nodes)):
-            remaining = others
+            remaining = rest
             aggregates.insert(0, literal)
     return remaining, aggregates
 
@@ -457,7 +488,7 @@ def _guarantee(
     """Return the function term that a rule surely assigns, if any."""
     head = statement.head
     assignments = list(_assignments(head))
-    function, (*arguments, value), _ = assignments[0]
+    function, (*arguments, value), _, _ = assignments[0]
     values: list[ast.terms.TermFunction] = []
     if isinstance(head, ast.head.HeadSimpleLiteral):
         values = _intensional_functions(context, value, ground=True)
@@ -480,7 +511,7 @@ def _guarantee(
         or len(assignments) != len(head.elements)
         or any(
             [other, *map(str, others)] != [function, *map(str, arguments)]
-            for other, (*others, _), _ in assignments
+            for other, (*others, _), _, _ in assignments
         )
     ):
         return None
@@ -550,7 +581,7 @@ def _weaker_body(
     assignments = list(_assignments(statement.head))
     not_local = global_variables(statement) - {"_"}
     required: set[str] = set()
-    for _, (*arguments, _), condition in assignments:
+    for _, (*arguments, value), condition, others in assignments:
         if any(_intensional_functions(context, term) for term in arguments):
             return None
         variables = set[str]().union(*map(collect_variables, arguments))
@@ -558,8 +589,14 @@ def _weaker_body(
         if not variables - {"_"} <= not_local:
             # The condition is added, since it binds the local variables.
             required.update(*map(collect_variables, condition))
+            variables = variables.union(*map(collect_variables, condition))
+            simple = [ast.body.BodySimpleLiteral(library, lit) for lit in condition]
+            if not variables - not_local - {"_"} <= bound_variables(
+                context, [*statement.body, *simple]
+            ):
+                # Functions in these terms have to bind them.
+                required.update(*map(collect_variables, (value, *others)))
     required &= not_local
-    literals: list[ast.body.BodyLiteral] = []
     terms: list[ast.terms.TermFunction] = []
     kept: list[ast.body.BodyLiteral] = []
     for literal in statement.body:
@@ -610,7 +647,7 @@ def _weaker_body(
     ]
     signatures = [term_signature(term) for term, _ in replaced]
     names: list[str] | None = None
-    for function in dict.fromkeys(function for function, _, _ in assignments):
+    for function in dict.fromkeys(entry.function for entry in assignments):
         names = parts.derive_from(function, signatures)
         if names is None:
             return None
@@ -662,7 +699,9 @@ def derive_assigned_terms(
     global_body_variables = _global_body_variables(statement)
     body_variables: set[str] = set().union(*map(collect_variables, statement.body))
     added: set[str] = set()
-    for signature, (*arguments, value), condition in _assignments(statement.head):
+    for signature, (*arguments, value), condition, terms in _assignments(
+        statement.head
+    ):
         if not isinstance(statement.head, ast.head.HeadSimpleLiteral):
             parts.add_chosen(signature)
         variables: set[str] = set().union(*map(collect_variables, arguments))
@@ -673,13 +712,14 @@ def derive_assigned_terms(
             )
         required = variables | global_body_variables
         required = required.union(*map(collect_variables, literals)) - {"_"}
-        terms = _intensional_functions(context, value)
-        if terms and not required <= bound_variables(
-            context, [*statement.body, *literals]
-        ):
-            literals.extend(
-                _definedness_literals(context, parts, signature, value, terms)
-            )
+        for term in (value, *terms):
+            functions = _intensional_functions(context, term)
+            if functions and not required <= bound_variables(
+                context, [*statement.body, *literals]
+            ):
+                literals.extend(
+                    _definedness_literals(context, parts, signature, term, functions)
+                )
         atom = _auxiliary_atom(
             context, location, parts.maybe_defined_name(signature), arguments
         )
