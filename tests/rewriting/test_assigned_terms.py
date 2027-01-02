@@ -65,14 +65,15 @@ CASES = {
         "f(X) := g(X)+(1..2) :- X < 0.",
         """
         Ff(X,FUN+__A_0) :- Fg(X,FUN); __A_0=1..2; X<0.
-        MDF_f(X) :- Fg(X,FUN); __A_2=1..2; __A_1=FUN+__A_2; X<0.
+        MDF_f(X) :- MDF_g_end(X); X<0.
         """,
     ),
     "recursive function": (
         "f(X+1) := f(X)+1 :- f(X) < 5.",
         """
-        Ff(1*X+1,1*FUN+1) :- Ff(X,FUN); FUN<5.
-        MDF_f(1*X+1) :- Ff(X,FUN); FUN<5.
+        AUX1(FUN,X) :- Ff(X,FUN); FUN<5.
+        Ff(1*X+1,1*FUN+1) :- AUX1(FUN,X).
+        MDF_f(1*X+1) :- AUX1(FUN,X).
         """,
     ),
     "value does not bind an argument": (
@@ -94,7 +95,7 @@ CASES = {
         "f(X) := g(Y) :- q(X), not q(Y).",
         """
         Ff(X,FUN) :- q(X); Fg(Y,FUN); not q(Y).
-        MDF_f(X) :- MDF_g_end(Y); q(X); not q(Y).
+        MDF_f(X) :- q(X).
         """,
     ),
     "body with an assigned variable": (
@@ -138,7 +139,7 @@ CASES = {
         "f := g(N*N) :- N = #sum{ Y : q(Y) }.",
         """
         Ff(FUN) :- N = #sum { Y: q(Y) }; Fg(1*__A_0+0,FUN); __A_0=N*N.
-        MDF_f :- N = #sum { Y: q(Y) }.
+        MDF_f.
         """,
     ),
     "value used in the body": (
@@ -151,8 +152,16 @@ CASES = {
     "value joins the body": (
         "f(X,Z) := 1 :- g(X) = Y, g(Z) = Y.",
         """
-        Ff(X,Z,1) :- Fg(X,Y); Fg(Z,Y).
-        MDF_f(X,Z) :- Fg(X,Y); Fg(Z,Y).
+        AUX1(X,Z) :- Fg(X,Y); Fg(Z,Y).
+        Ff(X,Z,1) :- AUX1(X,Z).
+        MDF_f(X,Z) :- AUX1(X,Z).
+        """,
+    ),
+    "value of a function that joins the body": (
+        "f(X,Y) := g((X,Y)) :- q(X), r(Y,1).",
+        """
+        Ff(X,Y,FUN) :- q(X); r(Y,1); Fg((X,Y),FUN).
+        MDF_f(X,Y) :- q(X); r(Y,1); MDF_g_end((X,Y)).
         """,
     ),
     "value needed for an argument": (
@@ -166,21 +175,22 @@ CASES = {
         "f(X) := Z :- q(X), g(X) = Y, g(Y) = Z.",
         """
         Ff(X,Z) :- q(X); Fg(X,Y); Fg(Y,Z).
-        MDF_f(X) :- MDF_g_end(X); q(X).
+        MDF_f(X) :- q(X).
         """,
     ),
     "nested functions in the body": (
         "f(X) := Y :- g(g(X)) = Y.",
         """
         Ff(X,Y) :- Fg(FUN,Y); Fg(X,FUN).
-        MDF_f(X) :- Fg(FUN,*); Fg(X,FUN).
+        MDF_f(X) :- MDF_g_end(X).
         """,
     ),
     "value of a recursive function": (
         "f(X) := Y :- f(X-1) = Y, g(X) = Y.",
         """
-        Ff(X,Y) :- Ff(1*X+(-1),Y); Fg(X,Y).
-        MDF_f(X) :- Ff(1*X+(-1),Y); Fg(X,Y).
+        AUX1(X,Y) :- Ff(1*X+(-1),Y); Fg(X,Y).
+        Ff(X,Y) :- AUX1(X,Y).
+        MDF_f(X) :- AUX1(X,Y).
         """,
     ),
     "function in an argument with a value in the body": (
@@ -389,13 +399,14 @@ class TestAssignedTerms(unittest.TestCase):
             "1 { f(g(X)) := 1 } :- q(X).": False,
             "1 { f(X) := 1..2 } N :- q(X), N = 1.": True,
             "1 { f(X) := 1..2 } 1+1 :- q(X).": True,
+            # The rule for SDF_f requires that functions in the other bound are defined.
+            "1 { f(X) := 1..2 } <= g(X) :- q(X).": True,
+            "g(X) <= { f(X) := 1..2 } = 1 :- q(X).": True,
+            "1 { f(X) := 1..2 } <= g(1) :- q(X).": True,
             # The rule does not apply if the other bound has no value.
-            "1 { f(X) := 1..2 } <= g(X) :- q(X).": False,
-            "g(X) <= { f(X) := 1..2 } = 1 :- q(X).": False,
-            "1 { f(X) := 1..2 } <= g(1) :- q(X).": False,
             "1 { f(X) := 1..2 } <= X+1 :- q(X).": False,
             "1 { f(X) := 1..2 } <= 1..0 :- q(X).": False,
-            "1 <= #count{ A : f(X) := A : r(X,A) } <= g(X) :- q(X).": False,
+            "1 <= #count{ A : f(X) := A : r(X,A) } <= g(X) :- q(X).": True,
             "1 { f(@two()) := 1 }.": False,
         }
         for rule, expected in cases.items():

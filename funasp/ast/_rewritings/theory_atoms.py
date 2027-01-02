@@ -264,9 +264,7 @@ class TheoryAtomUnnester:
             ),
             element.tuple,
         )
-        condition = map_none(
-            lambda literal: transformer.unnest(literal), element.condition
-        )
+        condition = map_none(transformer.unnest_positive, element.condition)
         update: dict[str, Any] = {}
         if terms is not None:
             update["tuple"] = terms
@@ -323,6 +321,27 @@ class TheoryAtomUnnester:
             )
         return atom.update(self.library, **update) if update else None, equations
 
+    def unnest_conditions(
+        self, atom: ast.body.BodyTheoryAtom
+    ) -> ast.body.BodyTheoryAtom | None:
+        """
+        Rewrite only the elements whose functions are evaluated in their conditions.
+
+        The other functions of a negated atom like ``not &sum{x} <= f`` are left in place.
+        """
+        signature = theory_atom_signature(atom)
+        elements = map_none(
+            lambda element: (
+                self._unnest_element(element, signature, self._transformer())
+                if has_own_scope(self.context, element, signature)
+                else None
+            ),
+            atom.elements,
+        )
+        return (
+            None if elements is None else atom.update(self.library, elements=elements)
+        )
+
     def extract_several_values(
         self, atom: ast.body.BodyTheoryAtom
     ) -> tuple[ast.body.BodyTheoryAtom, _Comparisons]:
@@ -355,14 +374,6 @@ class TheoryAtomUnnester:
             )
 
         return extract(atom) or atom, equations
-
-    def element_equations(
-        self, element: ast.theory.TheoryAtomElement, signature: SymbolSignature
-    ) -> _Comparisons:
-        """Return the equations that rewriting an element adds to its condition."""
-        rewritten = self._unnest_element(element, signature, self._transformer())
-        condition: list[Any] = list(rewritten.condition) if rewritten else []
-        return condition[len(element.condition) :]
 
     def body_equations(self, atom: TheoryAtom) -> _Comparisons:
         """Return the equations that rewriting the atom adds to the body."""

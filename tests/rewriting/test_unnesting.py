@@ -57,7 +57,7 @@ class TestUnnestStatement(unittest.TestCase):
                 "p :- &t { 2 * g(FUN - 1): q(X), f(X)=FUN } <= FUN2; c=FUN2."
             ),
             "&t { x: not not p(f(X)), q(f(X)) }.": (
-                "&t { x: not not p(FUN), q(FUN), f(X)=FUN }."
+                "&t { x: not not p(f(X)), q(FUN), f(X)=FUN }."
             ),
             "&t { x } >= f(f(X)+c) :- q(X).": (
                 "&t { x } >= FUN3 :- q(X); f(X)=FUN; c=FUN2; f(FUN+FUN2)=FUN3."

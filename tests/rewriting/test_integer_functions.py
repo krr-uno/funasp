@@ -44,7 +44,7 @@ class TestIntegerFunctions(unittest.TestCase):
         self.assert_rewritten(
             r"&int { f\1 }. f(f(1)) := f(X) :- p(X). k := a. f(1,2) := a.",
             [
-                "Ff(FUN,FUN2) :- p(X); Ff(1,FUN); Ff(X,FUN2).",
+                "Ff(FUN,FUN2) :- AUX1(FUN,X); Ff(X,FUN2).",
                 "Fk(a).",
                 "Ff(1,2,a).",
             ],

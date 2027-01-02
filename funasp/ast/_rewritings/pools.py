@@ -184,6 +184,14 @@ class PoolExpander:
         return self.expand_guards(node)
 
 
+def has_alternatives(library: Library, element: Any) -> bool:
+    """Return whether clingo counts an element only once in spite of its pools."""
+    return (
+        is_counted_by_variables(element)
+        and len(PoolExpander(library).alternatives(element)) > 1
+    )
+
+
 def expand_pools(
     context: RewriteContext, statement: ast.statements.Statement
 ) -> list[ast.statements.Statement]:

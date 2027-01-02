@@ -16,11 +16,12 @@ If the program names the value itself, as in ``f(X) = Y``, then ``Y`` is used.
 
 The equations in the body of a statement hold for the whole statement, so that their
 variables are used in the elements of its aggregates and theory atoms and in its
-conditional literals as well. The equations in a condition only hold there. Terms that
+conditional literals as well. The equations in a condition only hold there, and only
+variables that are local to it are replaced. Terms that
 may have several values, like ``f(1..2)`` or ``f(_)``, keep their own variables.
 """
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library
@@ -74,6 +75,21 @@ def _equation(
     return inner.left, variable
 
 
+def _global_variables(statement: AST) -> set[str]:
+    """Return the variables that occur outside of elements and conditional literals."""
+    names: set[str] = set()
+
+    def visit(node: Any) -> None:
+        if hasattr(node, "condition"):
+            return
+        if isinstance(node, ast.terms.TermVariable | ast.theory.TheoryTermVariable):
+            names.add(node.name)
+        node.visit(visit)
+
+    visit(statement)
+    return names
+
+
 class _VariableSharer:
     """Merge the variables of equal terms in a statement."""
 
@@ -97,15 +113,14 @@ class _VariableSharer:
         return rename(node) or node
 
     def _find_pair(
-        self, literals: Iterable[Any], outer: _Values
+        self, literals: Iterable[Any], outer: _Values, replaceable: set[str]
     ) -> tuple[str, str] | None:
         """
-        Return a generated variable and another one with the same value.
+        Return two variables with the same value.
 
-        The first one is to be replaced, so it cannot belong to the ``outer`` scope.
+        The first one is to be replaced, so it has to be in ``replaceable``.
         """
         values = dict(outer)
-        replaceable = self.generated - {variable.name for variable in outer.values()}
         for literal in literals:
             if (equation := _equation(literal)) is None:
                 continue
@@ -130,14 +145,16 @@ class _VariableSharer:
         equations = filter(None, map(_equation, literal.condition))
         return main.left in values or any(main.left == term for term, _ in equations)
 
-    def share(self, node: Any, name: str, outer: _Values) -> tuple[Any, _Values]:
+    def share(
+        self, node: Any, name: str, outer: _Values, replaceable: set[str]
+    ) -> tuple[Any, _Values]:
         """
         Merge the variables in the scope of the literals in an attribute of a node.
 
         Returns the new node and the values that are known in this scope, which include
         the ones of the ``outer`` scope.
         """
-        while pair := self._find_pair(getattr(node, name), outer):
+        while pair := self._find_pair(getattr(node, name), outer, replaceable):
             node = self._rename(node, *pair)
         values = dict(outer)
         literals: list[Any] = []
@@ -154,11 +171,14 @@ class _VariableSharer:
         """Merge the variables in the body first and then in each condition."""
         values: _Values = {}
         if hasattr(statement, "body"):
-            statement, values = self.share(statement, "body", values)
+            statement, values = self.share(statement, "body", values, self.generated)
+        used = _global_variables(statement)
 
         def visit(node: Any) -> Any:
             if hasattr(node, "condition"):
-                return self.share(node, "condition", values)[0]
+                # Earlier steps may have introduced other variables of the element.
+                local = collect_variables(node) - used
+                return self.share(node, "condition", values, local)[0]
             return node.transform(self.library, visit)
 
         statement = visit(statement) or statement
@@ -174,38 +194,11 @@ def share_variables(
     """
     Use the same variable for equal function terms of a statement.
 
-    Only the ``generated`` variables are replaced, which unnesting introduced.
+    In the body, only the ``generated`` variables are replaced, which unnesting
+    introduced, and in a condition all variables that are local to it.
     """
     if not generated:
         return statement
     result = _VariableSharer(library, generated).share_in_statement(statement)
     assert isinstance(result, ast.statements.Statement)
     return result
-
-
-def share_equations(
-    library: Library, equations: Sequence[ast.literals.LiteralComparison]
-) -> list[ast.literals.LiteralComparison]:
-    """
-    Use the same variable for equal terms in equations like ``f(X) = FUN``.
-
-    Unnesting has generated the variables on the right and uses them nowhere else than
-    on the left of other equations.
-    """
-    if len(equations) < 2:
-        return list(equations)
-    location = equations[0].location
-    false = ast.literals.LiteralBoolean(
-        library, location, ast.literals.Sign.NoSign, False
-    )
-    rule = ast.statements.StatementRule(
-        library,
-        location,
-        ast.head.HeadSimpleLiteral(library, false),
-        [ast.body.BodySimpleLiteral(library, equation) for equation in equations],
-    )
-    generated = set[str]().union(
-        *(collect_variables(equation.right[0].term) for equation in equations)
-    )
-    shared: Any = share_variables(library, rule, generated)
-    return [literal.literal for literal in shared.body]

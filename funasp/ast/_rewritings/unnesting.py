@@ -4,7 +4,9 @@ Unnesting of intensional functions over the prefixed clingo representation.
 A term ``f(t)`` whose signature is intensional and which occurs in a nested
 position is replaced by a fresh ``FUN`` variable, and the equality
 ``f(t) = FUN`` is appended to the enclosing body or condition. Afterwards,
-equal terms get the same variable (``funasp.ast._rewritings.shared_variables``). The
+equal terms get the same variable (``funasp.ast._rewritings.shared_variables``).
+Negated literals also hold if a function in them is undefined. They stay as they are
+until ``funasp.ast._rewritings.negated_conditions`` moves them to rules of their own. The
 term-level logic lives in ``funasp.ast._rewritings.literals``; this module
 provides the statement-level driver over plain clingo nodes (heads are
 already prefixed atoms).
@@ -19,17 +21,27 @@ from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.literals import (
     UnnestFunctionsInLiteralsTransformer,
+    has_function,
+    is_definedness_test,
     unnest_functions,
 )
+from funasp.ast._rewritings.pools import has_alternatives
 from funasp.ast._rewritings.shared_variables import share_variables
 from funasp.ast._rewritings.theory_atoms import TheoryAtomUnnester
 from funasp.util.ast import (
     FreshVariableGenerator,
     RewritingException,
     SemanticError,
+    is_constraint,
     is_test_for_value,
+    true_over_variables,
 )
 from funasp.util.iterables import map_none
+
+
+def _is_negated(node: Any) -> bool:
+    """Return whether a literal or an aggregate is negated, possibly twice."""
+    return getattr(node, "sign", ast.literals.Sign.NoSign) != ast.literals.Sign.NoSign
 
 
 class StatementUnnestTransformer:
@@ -64,8 +76,22 @@ class StatementUnnestTransformer:
         self.body_literal_transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib, self.intensional_functions, var_gen
         )
+        # A constraint derives nothing, so that equations in the body cannot be circular.
+        self.derives_nothing = is_constraint(node)
         statement = self._rewrite(node, var_gen)
         return share_variables(self.lib, statement, var_gen.used - used)
+
+    def _binds_variables(self, literal: ast.literals.Literal) -> bool:
+        """
+        Return whether the functions in a literal like ``not not p(f(X))`` bind variables.
+
+        This is the case for atoms in constraints and weak constraints.
+        """
+        return (
+            self.derives_nothing
+            and literal.sign == ast.literals.Sign.Double
+            and isinstance(literal, ast.literals.LiteralSymbolic)
+        )
 
     def _pop_generated_body_literals(self) -> List[ast.body.BodyLiteral]:
         """Return and clear the literals that unnesting adds to the statement body."""
@@ -93,7 +119,11 @@ class StatementUnnestTransformer:
         self, node: A, var_gen: FreshVariableGenerator
     ) -> A | None:
         """Rewrite a theory atom, whose terms have their own representation."""
-        atom, comparisons = TheoryAtomUnnester(self.context, var_gen).unnest(node)
+        unnester = TheoryAtomUnnester(self.context, var_gen)
+        if _is_negated(node):
+            assert isinstance(node, ast.body.BodyTheoryAtom)
+            return unnester.unnest_conditions(node)
+        atom, comparisons = unnester.unnest(node)
         self.body_literal_transformer.unnested_functions.extend(comparisons)
         return atom
 
@@ -104,7 +134,11 @@ class StatementUnnestTransformer:
         var_gen: FreshVariableGenerator,
     ) -> ast.body.BodySimpleLiteral | None:
         """Rewrite a simple body literal, leaving equations for the body."""
-        literal = self.body_literal_transformer.unnest(node.literal)
+        literal = (
+            self.body_literal_transformer.unnest(node.literal)
+            if self._binds_variables(node.literal)
+            else self.body_literal_transformer.unnest_positive(node.literal)
+        )
         return None if literal is None else node.update(self.lib, literal=literal)
 
     @_rewrite_literal.register
@@ -124,24 +158,14 @@ class StatementUnnestTransformer:
         ``FUN = 1 : q(X), f(X) = FUN``, as in the head of a rule. The test ``f(X) = _``
         is left in place.
         """
-        condition: List[ast.literals.Literal] = []
-        condition_comps: List[ast.literals.LiteralComparison] = []
-        is_new_condition = False
-        for cond in node.condition:
-            new_cond, comps = unnest_functions(
-                self.lib,
-                cond,
-                self.intensional_functions,
-                var_gen,
-            )
-            if new_cond is not None:
-                is_new_condition = True
-                condition.append(new_cond)
-                condition_comps.extend(comps)
-            else:
-                condition.append(cond)
-        condition.extend(condition_comps)
-
+        transformer = UnnestFunctionsInLiteralsTransformer(
+            self.lib, self.intensional_functions, var_gen
+        )
+        new_condition = map_none(transformer.unnest_positive, node.condition)
+        condition = [
+            *(new_condition or node.condition),
+            *transformer.pop_all_unnested_functions(),
+        ]
         literal, literal_comps = unnest_functions(
             self.lib,
             node.literal,
@@ -150,7 +174,7 @@ class StatementUnnestTransformer:
             unnest_left_guard_equality=node.literal.sign != ast.literals.Sign.Single
             and not is_test_for_value(node.literal),
         )
-        if literal is None and not is_new_condition:
+        if literal is None and new_condition is None:
             return None
         # The equations bind the fresh variables, so they are always positive.
         literal_comps = [
@@ -192,12 +216,12 @@ class StatementUnnestTransformer:
 
         new_left = (
             self.body_literal_transformer.unnest(node.left, outer=False)
-            if node.left
+            if node.left and not _is_negated(node)
             else None
         )
         new_right = (
             self.body_literal_transformer.unnest(node.right, outer=False)
-            if node.right
+            if node.right and not _is_negated(node)
             else None
         )
 
@@ -217,6 +241,9 @@ class StatementUnnestTransformer:
         var_gen: FreshVariableGenerator,
     ) -> ast.body.BodyAggregateElement | ast.head.HeadAggregateElement | None:
         """Rewrite aggregate elements by unnesting tuples, conditions, and literals."""
+        original = node
+        if isinstance(node, ast.head.HeadAggregateElement):
+            node = self._move_comparison(node)
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib,
             self.intensional_functions,
@@ -225,11 +252,11 @@ class StatementUnnestTransformer:
         update: dict[str, Any] = {}
         if tuple_ := map_none(lambda t: transformer.unnest(t, outer=False), node.tuple):
             update["tuple"] = tuple_
-        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
+        if condition := map_none(transformer.unnest_positive, node.condition):
             update["condition"] = condition
 
         if isinstance(node, ast.head.HeadAggregateElement):
-            literal = transformer.unnest(node.literal)
+            literal = transformer.unnest_positive(node.literal)
             if literal is not None:
                 update["literal"] = literal
 
@@ -237,7 +264,9 @@ class StatementUnnestTransformer:
             condition = condition or list(node.condition)
             condition.extend(extra)
             update["condition"] = condition
-        return node.update(self.lib, **update) if update else None
+        if update:
+            return node.update(self.lib, **update)
+        return None if node is original else node
 
     @_rewrite_literal.register
     def _(
@@ -248,18 +277,28 @@ class StatementUnnestTransformer:
         """
         Rewrite a set aggregate element by unnesting its literal and condition.
 
-        The equations bind the fresh variables, so they are always positive.
+        The equations bind the fresh variables, so they are always positive. Negated
+        comparisons and elements with alternatives are left for later.
         """
+        if has_alternatives(self.lib, node):
+            return None
+        original = node
+        node = self._move_comparison(node)
         transformer = UnnestFunctionsInLiteralsTransformer(
             self.lib,
             self.intensional_functions,
             var_gen,
         )
         update: dict[str, Any] = {}
-        literal = transformer.unnest(node.literal)
+        # Clingo represents a negated atom by its terms, whose functions need a value.
+        literal = (
+            transformer.unnest(node.literal)
+            if isinstance(node.literal, ast.literals.LiteralSymbolic)
+            else transformer.unnest_positive(node.literal)
+        )
         if literal is not None:
             update["literal"] = literal
-        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
+        if condition := map_none(transformer.unnest_positive, node.condition):
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)
@@ -267,7 +306,39 @@ class StatementUnnestTransformer:
                 comp.update(self.lib, sign=ast.literals.Sign.NoSign) for comp in extra
             )
             update["condition"] = condition
-        return node.update(self.lib, **update) if update else None
+        if update:
+            return node.update(self.lib, **update)
+        return None if node is original else node
+
+    def _move_comparison[
+        E: (ast.aggregates.SetAggregateElement, ast.head.HeadAggregateElement)
+    ](
+        self, element: E
+    ) -> E:
+        """
+        Move a comparison over functions from the main literal to the condition.
+
+        This turns ``f(X) = 1 : q(X)`` into ``(X,) = (X,) : q(X), f(X) = 1``. Clingo counts
+        comparisons by their variables, which stay the same. In head aggregates, whose
+        elements have a tuple, the main literal becomes ``#true``.
+        """
+        literal = element.literal
+        if (
+            not isinstance(literal, ast.literals.LiteralComparison)
+            or _is_negated(literal)
+            or not has_function(self.lib, literal, self.intensional_functions)
+        ):
+            return element
+        main: ast.literals.Literal
+        if isinstance(element, ast.head.HeadAggregateElement):
+            main = ast.literals.LiteralBoolean(
+                self.lib, literal.location, ast.literals.Sign.NoSign, True
+            )
+        else:
+            main = true_over_variables(self.lib, literal)
+        return element.update(
+            self.lib, literal=main, condition=[*element.condition, literal]
+        )
 
     @_rewrite_literal.register
     def _(
@@ -285,7 +356,7 @@ class StatementUnnestTransformer:
         tuple = transformer.unnest(node.tuple)
         if tuple is not None:
             update["tuple"] = tuple
-        if condition := map_none(lambda c: transformer.unnest(c), node.condition):
+        if condition := map_none(transformer.unnest_positive, node.condition):
             update["condition"] = condition
         if extra := transformer.pop_all_unnested_functions():
             condition = condition or list(node.condition)
@@ -297,7 +368,21 @@ class StatementUnnestTransformer:
     def _(
         self, node: ast.head.HeadSimpleLiteral, var_gen: FreshVariableGenerator
     ) -> ast.head.HeadSimpleLiteral | None:
-        """Rewrite a simple head literal by unnesting intensional functions within it."""
+        """
+        Rewrite a simple head literal by unnesting intensional functions within it.
+
+        The test ``f(X) = _`` becomes ``not not f(X) = _``. Both require ``f(X)`` to be defined,
+        while an equation for ``f(X)`` in the body would only impose the head if it is.
+        """
+        literal = node.literal
+        if is_test_for_value(literal) and is_definedness_test(
+            literal, self.intensional_functions
+        ):
+            if literal.sign == ast.literals.Sign.NoSign:
+                double = literal.update(self.lib, sign=ast.literals.Sign.Double)
+                return node.update(self.lib, literal=double)
+            if literal.sign == ast.literals.Sign.Double:
+                return None
         return self.head_literal_transformer.unnest(node)
 
     @_rewrite_literal.register

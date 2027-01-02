@@ -13,6 +13,7 @@ from clingo_funasp import ast, symbol
 from clingo_funasp.core import Library
 from clingo_funasp.symbol import Symbol
 
+from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.types import SymbolSignature
 from funasp.util.ast import (
     AST,
@@ -71,6 +72,47 @@ def is_intensional_term(
         and term.type == symbol.SymbolType.Function
         and SymbolSignature(term.name, len(term.arguments)) in intensional_functions
     )
+
+
+def is_definedness_test(
+    literal: ast.literals.Literal, intensional_functions: Set[SymbolSignature]
+) -> bool:
+    """
+    Return whether a literal is a test like ``f(X) = _``, possibly negated.
+
+    Clingo reports the anonymous variable as unsafe where such a literal is
+    the main literal of an element or the head of a rule.
+    """
+    return (
+        isinstance(literal, ast.literals.LiteralComparison)
+        and "_" in collect_variables(literal)
+        and any(
+            is_intensional_term(term, intensional_functions)
+            for term in (literal.left, *(guard.term for guard in literal.right))
+        )
+    )
+
+
+def has_function(
+    lib: Library,
+    literal: ast.literals.Literal,
+    intensional_functions: Set[SymbolSignature],
+    *,
+    is_nested: bool = False,
+) -> bool:
+    """
+    Return whether a literal has an intensional function.
+
+    With ``is_nested``, the left side of an equation like ``f(X) = 1`` does not count.
+    """
+    _, comparisons = unnest_functions(
+        lib,
+        literal,
+        intensional_functions,
+        FreshVariableGenerator(),
+        unnest_left_guard_equality=not is_nested,
+    )
+    return bool(comparisons)
 
 
 def unnest_functions[
@@ -154,6 +196,22 @@ class UnnestFunctionsInLiteralsTransformer:
     ) -> ast.literals.LiteralSymbolic | None:
         """Unnest intensional functions inside a symbolic literal."""
         return node.transform(self.lib, self.unnest_atom)
+
+    def unnest_positive[L: ast.literals.Literal](self, literal: L) -> L | None:
+        """
+        Unnest functions in the literal of a condition unless it is negated.
+
+        A negated literal also holds if one of its functions is undefined, which
+        an equation in the condition would exclude. Such a literal is lifted later (see
+        :mod:`~funasp.ast._rewritings.negated_conditions`). Only ``not 1 = f(X)``, which needs
+        no equation, becomes ``not f(X) = 1``.
+        """
+        if literal.sign == ast.literals.Sign.NoSign:
+            return self.unnest(literal)
+        new, comparisons = unnest_functions(
+            self.lib, literal, self.intensional_functions, FreshVariableGenerator()
+        )
+        return None if comparisons else new
 
     def unnest_atom(self, atom: Any) -> Any | None:
         """

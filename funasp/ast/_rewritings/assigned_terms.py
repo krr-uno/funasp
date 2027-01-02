@@ -18,6 +18,9 @@ atom for its arguments from its body::
 
 If the body is a fact, so is the auxiliary atom, and there is nothing to guess.
 
+This step runs after unnesting, so that ``f(X) := g(X) :- q(X).`` is a plain rule
+``Ff(X,FUN) :- q(X), g(X) = FUN.`` in which functions only occur in equations.
+
 A body with several literals is grounded only once by giving it an atom of its own,
 from which both rules are derived::
 
@@ -28,25 +31,26 @@ from which both rules are derived::
 This is not possible if the body does not bind its variables, like ``X`` in
 ``f(X) := g(X) :- X > 1, r(1).``
 
-Aggregates that only compute the assigned value are left out of both auxiliary rules. An
-aggregate always has a value, so that ``f(X) := #sum{ V : p(X,V) } :- q(X).`` assigns ``f(X)``
+Equations and aggregates that only compute the assigned value are left out of both auxiliary
+rules. An aggregate always has a value, so that ``f(X) := #sum{ V : p(X,V) } :- q(X).`` assigns ``f(X)``
 whenever ``q(X)`` holds::
 
     Ff(X,W) :- q(X), W = #sum{ V : p(X,V) }.
     MDF_f(X) :- q(X).
 
-``MDF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is enough, since the constraint counts the actual values. It must hold
-whenever the rule does assign ``f(X)``, however. Hence, no literal is added that the
+``MDF_f(X)`` says that the rule *may* assign ``f(X)``: a choice may select no value. That is
+enough, since the constraint counts the actual values. It must hold whenever the rule does assign ``f(X)``, however. Hence, no literal is added that the
 rule does not imply:
 
 - If variables in the arguments are local to an element of a choice, the condition of
   the element is added. Its local variables are renamed if they also occur in the body,
   where they may be local to an aggregate.
-- If a function in the assigned value has to bind variables of the arguments or the
-  body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. The same applies to functions in the
-  bounds of a choice or head aggregate, as in ``{ f(X) := 1 } = g(X).``, and in the tuples of
-  a head aggregate. If these atoms may be incomplete, ``g(X) = _`` is added instead, although clasp then has
-  to guess whether it holds.
+- If an equation that computes the value has to bind variables of the arguments or the
+  body, as in ``f(X) := g(X).``, ``MDF_g(X)`` is added. The same applies if it joins other
+  literals, as in ``f(X,Y) := g(X,Y) :- d(X), d(Y).``, since there may be many more pairs.
+  Functions in the bounds of a choice or head aggregate, as in ``{ f(X) := 1 } = g(X).``, give
+  such equations, too. If these atoms may be incomplete, ``g(X) = _`` is added instead,
+  although clasp then has to guess whether it holds.
 
 The rule is weaker if the body gets values from functions, as in
 ``h(X) := Y :- f(X) = Y, Y > 0.`` Its auxiliary rule is ``MDF_h(X) :- MDF_f(X).``, since
@@ -57,7 +61,7 @@ test must be exact, so ``MDF_f`` cannot be used. For these tests, this module re
 rules surely assign a function (see ``guarantees.py``).
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from typing import Any, NamedTuple
 
 from clingo_funasp import ast, symbol
@@ -68,13 +72,12 @@ from funasp.ast._rewritings.context import RewriteContext
 from funasp.ast._rewritings.guarantees import (
     AssignmentRecord,
     Guarantee,
-    term_signature,
 )
+from funasp.ast._rewritings.literals import is_intensional_term
 from funasp.ast._rewritings.negated_conditions import (
     ConditionLifter,
     assigned_variables,
     global_variables,
-    is_positive,
 )
 from funasp.ast._rewritings.program_parts import Part, ProgramParts
 from funasp.ast._rewritings.types import Dependent, SymbolSignature
@@ -84,167 +87,49 @@ from funasp.util.ast import (
     contains,
     create_body_literal,
     create_literal,
+    function_arguments_ast,
     has_several_values,
+    is_function,
     is_number,
     is_total,
     make_equation,
     parameter_terms,
-    positive_atom,
 )
 
 
-def _maybe_defined_predicates(
-    context: RewriteContext,
-    program: ProgramParts,
-    part: Part,
-    functions: set[SymbolSignature],
-    others: Sequence[SymbolSignature],
-) -> list[str] | None:
+class _Equation(NamedTuple):
     """
-    Return the auxiliary predicates from which those of functions can be derived.
+    A literal ``f(t) = v`` that is not negated, which is how plain rules use functions.
 
-    A rule of the part assigns values that depend on the ``others`` to the
-    ``functions``. The result is ``None``, and no dependency is recorded, if the
-    auxiliary atoms of some of them do not cover all their terms, because they are
-    assigned in several parts, for each value of a parameter, or outside of the program.
-    Recursive functions are excluded as well: since the auxiliary atoms ignore the
-    values, there could be infinitely many.
+    The ``term`` is ``f(t)``, whose arguments contain no functions.
     """
-    # None of the others may depend on the functions.
-    excluded = functions | {
-        dependent.function for dependent in context.all_dependents(functions)
-    }
-    names: list[str] = []
-    for other in others:
-        source = program.only_part(other)
-        if (
-            source is None
-            or source.parameters
-            or other in context.declared_functions
-            or other in excluded
-        ):
-            return None
-        names.append(source.predicates[other])
-    dependents = {
-        Dependent(function, part.name, part.parameters) for function in functions
-    }
-    for other in others:
-        context.dependents.setdefault(other, set()).update(dependents)
-    return names
+
+    function: SymbolSignature
+    term: ast.terms.Term
+    arguments: Sequence[ast.terms.TermOrProjection]
+    value: ast.terms.TermOrProjection
 
 
-def _intensional_functions(
-    context: RewriteContext, value: AST, *, ground: bool = False
-) -> list[ast.terms.TermFunction]:
-    """
-    Return the outermost terms over intensional functions in a value or literal.
-
-    Terms without variables, like ``g`` or ``f(1)``, cannot bind anything. They are only
-    included if ``ground`` is true.
-    """
-    library = context.lib.library
-    result: list[ast.terms.TermFunction] = []
-
-    def visit_symbol(value: symbol.Symbol, location: Any) -> None:
-        if value.type not in (symbol.SymbolType.Function, symbol.SymbolType.Tuple):
-            return
-        arguments = value.arguments
-        if value.type == symbol.SymbolType.Function and (
-            SymbolSignature(value.name, len(arguments)) in context.intensional_functions
-        ):
-            terms = [ast.terms.TermSymbolic(library, location, a) for a in arguments]
-            entry = ast.terms.ArgumentTuple(library, terms)
-            result.append(
-                ast.terms.TermFunction(library, location, value.name, [entry])
-            )
-            return
-        for argument in arguments:
-            visit_symbol(argument, location)
-
-    def visit(node: AST) -> None:
-        if isinstance(node, ast.terms.TermVariable):
-            return
-        if isinstance(node, ast.literals.LiteralSymbolic):
-            # The predicate of an atom may have the name of a function.
-            atom = positive_atom(node.atom)
-            if not isinstance(atom, ast.terms.TermSymbolic):
-                atom.visit(visit)
-            return
-        if isinstance(node, ast.terms.TermSymbolic):
-            if ground:
-                visit_symbol(node.symbol, node.location)
-            return
-        if (
-            isinstance(node, ast.terms.TermFunction)
-            and not node.external
-            and term_signature(node) in context.intensional_functions
-        ):
-            result.append(node)
-            return
-        node.visit(visit)
-
-    visit(value)
-    return result
-
-
-def _definedness_literals(
-    context: RewriteContext,
-    program: ProgramParts,
-    part: Part,
-    function: SymbolSignature,
-    value: Any,
-    terms: Sequence[ast.terms.TermFunction],
-) -> list[ast.body.BodyLiteral]:
-    """
-    Return literals that hold if the value assigned to a function is defined.
-
-    The terms are those over intensional functions in the value.
-    """
-    library = context.lib.library
-    location = value.location
-    names = None
-    if not has_several_values(value):
-        names = _maybe_defined_predicates(
-            context, program, part, {function}, [*map(term_signature, terms)]
-        )
-    if names is None:
-        anonymous = ast.terms.TermVariable(library, location, "_", anonymous=True)
-        equation = make_equation(library, location, value, anonymous)
-        return [ast.body.BodySimpleLiteral(library, equation)]
-    return [
-        create_body_literal(
-            library, ast.terms.TermFunction(library, term.location, name, term.pool)
-        )
-        for name, term in zip(names, terms)
-    ]
-
-
-def bound_variables(
-    context: RewriteContext, body: Iterable[ast.body.BodyLiteral]
-) -> set[str]:
-    """Return named variables that are surely bound by the given body."""
-    lifter = ConditionLifter(context)
-    bound: set[str] = set()
-    equations: list[tuple[str, set[str]]] = []
-    for body_literal in body:
-        bound |= assigned_variables(body_literal)
-        if not is_positive(body_literal):
-            continue
-        literal = body_literal.literal
-        bound |= lifter.bound_variables(literal)
-        if (
-            isinstance(literal, ast.literals.LiteralComparison)
-            and isinstance(literal.left, ast.terms.TermVariable)
-            and not literal.left.anonymous
-            and literal.right[0].relation == ast.literals.Relation.Equal
-        ):
-            variables = collect_variables(literal.right[0].term)
-            equations.append((literal.left.name, variables))
-    # An equation like ``X = Y+1`` binds ``X`` if ``Y`` is bound, but ``X = _`` does not.
-    bound.discard("_")
-    for _ in equations:
-        bound.update(name for name, variables in equations if variables <= bound)
-    return bound
+def _equation(context: RewriteContext, literal: Any) -> _Equation | None:
+    """Return the equation that a literal stands for, if any."""
+    if isinstance(literal, ast.body.BodySimpleLiteral):
+        literal = literal.literal
+    if (
+        not isinstance(literal, ast.literals.LiteralComparison)
+        or literal.sign != ast.literals.Sign.NoSign
+        or len(literal.right) != 1
+        or literal.right[0].relation != ast.literals.Relation.Equal
+        or not is_function(literal.left)
+        or not is_intensional_term(literal.left, context.intensional_functions)
+    ):
+        return None
+    name, arguments = function_arguments_ast(context.lib.library, literal.left)
+    return _Equation(
+        SymbolSignature(name, len(arguments)),
+        literal.left,
+        arguments,
+        literal.right[0].term,
+    )
 
 
 def _rename[T: AST](context: RewriteContext, node: T, names: dict[str, str]) -> T:
@@ -267,39 +152,25 @@ class _Assignment(NamedTuple):
     """
     An assignment in the head of a rule.
 
-    The ``arguments`` are the ones of the function followed by the assigned value. The
-    ``others`` are the terms in the bounds of a choice or head aggregate and in the tuple
-    of its element. The assignment only takes effect if they are defined.
+    The ``condition`` is the one of the element of a choice or head aggregate.
     """
 
     function: SymbolSignature
-    arguments: Any
+    arguments: Sequence[ast.terms.TermOrProjection]
+    value: ast.terms.TermOrProjection
     condition: Sequence[ast.literals.Literal] = ()
-    others: Sequence[ast.terms.Term] = ()
 
 
 def _assignments(head: AST) -> Iterable[_Assignment]:
     """Yield the assignments in a head."""
-    elements: list[
-        tuple[
-            ast.literals.Literal,
-            Sequence[ast.literals.Literal],
-            Sequence[ast.terms.Term],
-        ]
-    ] = []
+    elements: list[tuple[ast.literals.Literal, Sequence[ast.literals.Literal]]] = []
     if isinstance(head, ast.head.HeadSimpleLiteral):
-        elements.append((head.literal, (), ()))
+        elements.append((head.literal, ()))
     elif isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate):
-        bounds = [guard.term for guard in (head.left, head.right) if guard is not None]
         elements.extend(
-            (
-                element.literal,
-                element.condition,
-                [*bounds, *getattr(element, "tuple", ())],
-            )
-            for element in head.elements
+            (element.literal, element.condition) for element in head.elements
         )
-    for literal, condition, others in elements:
+    for literal, condition in elements:
         if (
             isinstance(literal, ast.literals.LiteralSymbolic)
             and isinstance(atom := literal.atom, ast.terms.TermFunction)
@@ -307,8 +178,9 @@ def _assignments(head: AST) -> Iterable[_Assignment]:
         ):
             name = atom.name[len(PARSER_PREFIX) :]
             for entry in atom.pool:
-                signature = SymbolSignature(name, len(entry.arguments) - 1)
-                yield _Assignment(signature, entry.arguments, condition, others)
+                *arguments, value = entry.arguments
+                signature = SymbolSignature(name, len(arguments))
+                yield _Assignment(signature, arguments, value, condition)
 
 
 def _auxiliary_atom(
@@ -326,17 +198,239 @@ def _auxiliary_atom(
     )
 
 
+def _variables(nodes: Iterable[AST]) -> set[str]:
+    """Return the names of the variables in the nodes, except for anonymous ones."""
+    return set[str]().union(*map(collect_variables, nodes)) - {"_"}
+
+
+def _bound_variables(
+    context: RewriteContext,
+    body: Iterable[ast.body.BodyLiteral],
+    not_local: Collection[str],
+) -> set[str]:
+    """Return the variables that are surely bound by the given body."""
+    return ConditionLifter(context).variables_bound_by(body, not_local)
+
+
 def _global_body_variables(statement: ast.statements.StatementRule) -> set[str]:
     """
     Return the global variables that occur in the body.
 
     They include variables that only occur within aggregates and conditional literals
-    of the body, but are global because of the head, like ``Y`` in
-    ``f(X) := g(Y) :- q(X), not p(Y).`` A body without the head must bind them, since
-    they would become local otherwise.
+    of the body, but are global because of the head. A body without the head must bind
+    them, since they would become local otherwise.
     """
-    occurring = set[str]().union(*map(collect_variables, statement.body))
-    return global_variables(statement) & occurring
+    return global_variables(statement) & _variables(statement.body)
+
+
+class _MaybeDefined:
+    """
+    The auxiliary atoms from which a rule can derive those of the functions it assigns.
+
+    For a literal ``g(X) = Y`` in the rule, this is ``MDF_g(X)``.
+    """
+
+    def __init__(
+        self,
+        context: RewriteContext,
+        program: ProgramParts,
+        part: Part,
+        functions: Iterable[SymbolSignature],
+    ) -> None:
+        """Initialize with the functions that a rule in the given part assigns."""
+        self.context = context
+        self.library = context.lib.library
+        self.program = program
+        self.dependents = {
+            Dependent(function, part.name, part.parameters) for function in functions
+        }
+        # The functions whose auxiliary atoms depend on the ones of the rule.
+        self.excluded = {dependent.function for dependent in self.dependents}
+        self.excluded.update(
+            dependent.function for dependent in context.all_dependents(self.excluded)
+        )
+
+    def atom(self, equation: _Equation) -> ast.body.BodySimpleLiteral | None:
+        """
+        Return the auxiliary atom saying that the term of an equation may be defined.
+
+        The result is ``None`` if these atoms do not cover all terms of the function,
+        because it is assigned in several parts, for each value of a parameter, or
+        outside of the program. Recursive functions are excluded as well: since the
+        auxiliary atoms ignore the values, there could be infinitely many.
+        """
+        function = equation.function
+        source = self.program.only_part(function)
+        if (
+            source is None
+            or source.parameters
+            or function in self.context.declared_functions
+            or function in self.excluded
+        ):
+            return None
+        name = source.predicates[function]
+        entry = ast.terms.ArgumentTuple(self.library, equation.arguments)
+        term = ast.terms.TermFunction(
+            self.library, equation.term.location, name, [entry]
+        )
+        return create_body_literal(self.library, term)
+
+    def add_dependency(self, equation: _Equation) -> None:
+        """Record that the auxiliary atom for the equation is used."""
+        self.context.dependents.setdefault(equation.function, set()).update(
+            self.dependents
+        )
+
+
+def _computed_variables(
+    context: RewriteContext, literal: ast.body.BodyLiteral | ast.literals.Literal
+) -> set[str]:
+    """Return the variables to which an equation or aggregate assigns a value."""
+    if (equation := _equation(context, literal)) is not None:
+        names = _variables([equation.value])
+        is_variable = isinstance(equation.value, ast.terms.TermVariable)
+        return names - _variables([equation.term]) if is_variable else set()
+    if (
+        isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
+        and (literal.left is None or literal.right is None)
+        and not (names := assigned_variables(literal)) & _variables(literal.elements)
+    ):
+        return names
+    return set()
+
+
+def _split_literals[T: (ast.body.BodyLiteral, ast.literals.Literal)](
+    context: RewriteContext,
+    literals: Iterable[T],
+    used: set[str],
+    is_separable: Callable[[T, list[T]], bool] = lambda _, __: True,
+) -> tuple[list[T], list[T]]:
+    """
+    Separate the literals that only compute the assigned value from the other ones.
+
+    For ``f(X) := Y+N :- q(X), g(X) = Y, N = #count{...}.`` these are the last two. The
+    ``used`` variables are needed for something else than the value. Literals whose
+    variables only occur in literals of this kind are of this kind, too. A literal is
+    only separated from the other ones if ``is_separable`` holds.
+    """
+    remaining = list(literals)
+    computing: list[T] = []
+    size = -1
+    while size < len(computing):
+        size = len(computing)
+        for literal in reversed(remaining):
+            names = _computed_variables(context, literal)
+            others = [other for other in remaining if other is not literal]
+            if (
+                names
+                and not names & (used | _variables(others))
+                and is_separable(literal, others)
+            ):
+                remaining = others
+                computing.insert(0, literal)
+    return remaining, computing
+
+
+def _split_body(
+    maybe_defined: _MaybeDefined,
+    statement: ast.statements.StatementRule,
+    used: set[str],
+    *,
+    keep_joined: bool,
+) -> tuple[list[ast.body.BodyLiteral], list[ast.body.BodyLiteral]]:
+    """
+    Separate the body literals that only compute the assigned value from the other ones.
+
+    In ``f(X) := V :- q(X), not q(Y), g(Y) = V.``, the last literal is not separated, since
+    ``Y`` would become local to the negated literal without it.
+
+    With ``keep_joined``, literals like ``g(X,Y) = V`` are not separated from ``d(X), d(Y)`` if
+    an auxiliary atom can replace them, since there may be many more pairs.
+    """
+    context = maybe_defined.context
+    library = maybe_defined.library
+    not_local = global_variables(statement) - {"_"}
+
+    def is_separable(
+        literal: ast.body.BodyLiteral, others: list[ast.body.BodyLiteral]
+    ) -> bool:
+        """Return whether the other literals keep their meaning and remain joined."""
+        rest = statement.update(library, body=others)
+        if not not_local & _variables(others) <= global_variables(rest):
+            return False
+        equation = _equation(context, literal)
+        if not keep_joined or equation is None or maybe_defined.atom(equation) is None:
+            return True
+        number = len(_components([literal, *others], not_local, not_local))
+        shared = not_local & _variables([literal]) & _variables(others)
+        return len(_components(others, not_local, not_local)) <= number - (not shared)
+
+    return _split_literals(context, statement.body, used, is_separable)
+
+
+def _definedness_atoms(
+    maybe_defined: _MaybeDefined,
+    computing: Sequence[ast.body.BodyLiteral],
+    others: Sequence[ast.body.BodyLiteral],
+    required: set[str],
+) -> list[ast.body.BodyLiteral]:
+    """
+    Return literals saying that the functions in the assigned value may be defined.
+
+    The ``others`` are the literals of the auxiliary rule so far, which has to bind the
+    ``required`` variables. Where this is needed to bind them or to join the others,
+    auxiliary atoms are added for the ``computing`` literals that assign values of
+    functions. If there is no such atom for ``g(X) = Y``, this is ``g(X) = _``.
+    """
+    context, library = maybe_defined.context, maybe_defined.library
+    equations = [
+        equation
+        for literal in computing
+        if (equation := _equation(context, literal)) is not None
+    ]
+    atoms = [
+        (atom, equation)
+        for equation in equations
+        if (atom := maybe_defined.atom(equation)) is not None
+    ]
+
+    def suffice(literals: Iterable[ast.body.BodyLiteral]) -> bool:
+        """Return whether the variables are bound and the others are joined."""
+        rule_body = [*others, *literals]
+        return (
+            required | _variables(literals)
+            <= _bound_variables(context, rule_body, required)
+            and len(_components(rule_body, required, required)) <= number
+        )
+
+    # An atom like ``MDF_g(X+Y)`` may have variables that only a value binds.
+    while True:
+        literals: list[ast.body.BodyLiteral] = [*others, *(atom for atom, _ in atoms)]
+        bound = _bound_variables(context, literals, required)
+        selected = [entry for entry in atoms if _variables([entry[0]]) <= bound]
+        if len(selected) == len(atoms):
+            break
+        atoms = selected
+    tests: list[ast.body.BodyLiteral] = []
+    if not required <= bound:
+        for equation in equations:
+            if maybe_defined.atom(equation) is None:
+                location = equation.term.location
+                anonymous = ast.terms.TermVariable(
+                    library, location, "_", anonymous=True
+                )
+                test = make_equation(library, location, equation.term, anonymous)
+                tests.append(ast.body.BodySimpleLiteral(library, test))
+    number = len(_components([*literals, *tests], required, required))
+    if not suffice([*(atom for atom, _ in atoms), *tests]):
+        return list(computing)
+    for entry in reversed(atoms):
+        selected = [other for other in atoms if other is not entry]
+        if suffice([*(atom for atom, _ in selected), *tests]):
+            atoms = selected
+    for _, equation in atoms:
+        maybe_defined.add_dependency(equation)
+    return [*(atom for atom, _ in atoms), *tests]
 
 
 def _is_unconditional(literal: ast.body.BodyLiteral) -> bool:
@@ -344,42 +438,6 @@ def _is_unconditional(literal: ast.body.BodyLiteral) -> bool:
     return isinstance(literal, ast.body.BodyAggregate) and not any(
         element.condition for element in literal.elements
     )
-
-
-def _split_body(
-    context: RewriteContext, statement: ast.statements.StatementRule
-) -> tuple[list[ast.body.BodyLiteral], list[ast.body.BodyLiteral]]:
-    """
-    Separate the aggregates that only compute the assigned value from the other literals.
-
-    For ``f(X) := N :- q(X), N = #count{...}.`` this separates the aggregate, but not if ``N``
-    also occurs in another literal, in an argument or condition in the head, or within
-    a function in the value, which may be undefined. Since an aggregate always has a
-    value, the other literals suffice to tell whether ``f(X)`` is assigned.
-    """
-    used: set[str] = set()
-    for _, (*arguments, value), condition, others in _assignments(statement.head):
-        functions = [
-            function
-            for term in (value, *others)
-            for function in _intensional_functions(context, term)
-        ]
-        used = used.union(*map(collect_variables, [*arguments, *condition, *functions]))
-    remaining = list(statement.body)
-    aggregates: list[ast.body.BodyLiteral] = []
-    for literal in reversed(remaining):
-        variables = assigned_variables(literal)
-        if not variables:
-            continue
-        assert isinstance(literal, ast.body.BodyAggregate | ast.body.BodySetAggregate)
-        rest = [other for other in remaining if other is not literal]
-        nodes = [*literal.elements, *rest]
-        if (
-            literal.left is None or literal.right is None
-        ) and not variables & used.union(*map(collect_variables, nodes)):
-            remaining = rest
-            aggregates.insert(0, literal)
-    return remaining, aggregates
 
 
 def _share_body(
@@ -399,7 +457,7 @@ def _share_body(
     if sum(not _is_unconditional(literal) for literal in statement.body) < 2:
         return [statement]
     variables = _global_body_variables(statement)
-    if not variables <= bound_variables(context, statement.body):
+    if not variables <= _bound_variables(context, statement.body, variables):
         return [statement]
     nodes = [statement.head, *aggregates]
     used = sorted(variables & set[str]().union(*map(collect_variables, nodes)))
@@ -454,78 +512,88 @@ def _is_external(node: AST) -> bool:
     return isinstance(node, ast.terms.TermFunction) and node.external
 
 
-def _is_always_defined(context: RewriteContext, term: ast.terms.Term) -> bool:
-    """
-    Return whether a bound of a choice surely has a value.
-
-    Otherwise, the choice does not apply, even if the body of the rule holds.
-    """
-    return (is_total(term) or is_number(term)) and not _intensional_functions(
-        context, term, ground=True
-    )
-
-
 def _guarantee(
-    context: RewriteContext, statement: ast.statements.StatementRule
+    context: RewriteContext,
+    statement: ast.statements.StatementRule,
+    computing: Sequence[ast.body.BodyLiteral],
 ) -> Guarantee | None:
-    """Return the function term that a rule surely assigns, if any."""
+    """
+    Return the function term that a rule surely assigns, if any.
+
+    The ``computing`` literals, which only compute the assigned value, are not part of
+    the body.
+    """
     head = statement.head
     assignments = list(_assignments(head))
-    function, (*arguments, value), _, _ = assignments[0]
-    values: list[ast.terms.TermFunction] = []
+    function, arguments, value, _ = assignments[0]
+    is_choice = not isinstance(head, ast.head.HeadSimpleLiteral)
     if isinstance(head, ast.head.HeadSimpleLiteral):
-        values = _intensional_functions(context, value, ground=True)
         if len(assignments) != 1 or not is_total(value):
             return None
     elif (
         not isinstance(head, ast.head.HeadSetAggregate | ast.head.HeadAggregate)
         or not _requires_element(head)
+        # Otherwise, the choice does not apply, even if the body of the rule holds.
         or not all(
-            _is_always_defined(context, guard.term)
+            is_total(guard.term) or is_number(guard.term)
             for guard in (head.left, head.right)
             if guard is not None
         )
         # An external function may return several values, like an interval.
-        or any(
-            contains(term, _is_external)
-            for term in arguments
-            if isinstance(term, ast.terms.Term)
-        )
+        or any(contains(term, _is_external) for term in _terms(arguments))
         or len(assignments) != len(head.elements)
         or any(
-            [other, *map(str, others)] != [function, *map(str, arguments)]
-            for other, (*others, _), _, _ in assignments
+            [other.function, *map(str, other.arguments)]
+            != [function, *map(str, arguments)]
+            for other in assignments
         )
     ):
         return None
-    terms = [term for term in arguments if isinstance(term, ast.terms.Term)]
-    if any(
-        has_several_values(term) or _intensional_functions(context, term)
-        for term in terms
-    ):
+    terms = _terms(arguments)
+    if any(map(has_several_values, terms)):
         return None
+    body = list(statement.body)
+    values: list[ast.terms.TermFunction] = []
     library = context.lib.library
-    anonymous = ast.terms.TermVariable(library, statement.location, "_", anonymous=True)
-    equations = [
-        ast.body.BodySimpleLiteral(
-            library, make_equation(library, term.location, term, anonymous)
-        )
-        for term in values
-    ]
-    variables = set[str]().union(*map(collect_variables, terms))
-    bound = bound_variables(context, [*statement.body, *equations])
-    if not variables | _global_body_variables(statement) <= bound:
+    for literal in computing:
+        others = _variables(other for other in computing if other is not literal)
+        equation = _equation(context, literal)
+        if equation is None:
+            # An aggregate always has a value.
+            if assigned_variables(literal) & others:
+                body.append(literal)
+        elif is_choice or _variables([equation.value]) & others:
+            body.append(literal)
+        else:
+            entry = ast.terms.ArgumentTuple(library, equation.arguments)
+            values.append(
+                ast.terms.TermFunction(
+                    library, equation.term.location, equation.function.name, [entry]
+                )
+            )
+    variables = _variables([*terms, *values]) | (
+        global_variables(statement) & _variables(body)
+    )
+    # The atoms for the values bind their variables.
+    bound = _bound_variables(context, [*body, *computing], variables)
+    if not variables <= bound:
         return None
-    is_choice = not isinstance(head, ast.head.HeadSimpleLiteral)
     return Guarantee(
         function,
         terms,
-        statement.body,
+        body,
         statement.location,
         values,
         is_choice,
         context.program_parameters,
     )
+
+
+def _terms(
+    arguments: Iterable[ast.terms.TermOrProjection],
+) -> list[ast.terms.Term]:
+    """Return the arguments that are terms."""
+    return [argument for argument in arguments if isinstance(argument, ast.terms.Term)]
 
 
 def _components(
@@ -552,102 +620,62 @@ def _components(
 
 
 def _weaker_body(
-    context: RewriteContext,
-    program: ProgramParts,
-    part: Part,
+    maybe_defined: _MaybeDefined,
     statement: ast.statements.StatementRule,
-) -> Sequence[ast.body.BodyLiteral] | None:
+    not_local: set[str],
+) -> list[ast.body.BodyLiteral] | None:
     """
     Return a body for the auxiliary atoms that does not depend on values of functions.
 
-    Literals over function terms, like ``f(X) = Y``, are replaced by ``MDF_f(X)``. Other
-    literals are left out if their variables are not bound anymore, like ``Y > 0``. The
-    result is ``None`` if there are no such function terms, if a required variable is
+    Literals like ``f(X) = Y`` are replaced by ``MDF_f(X)``. Other literals are left out if
+    their variables are not bound anymore, like ``Y > 0``. The result is ``None`` if there
+    are no such equations, if one of them has no auxiliary atom, if a required variable is
     not bound anymore, or if the literals are not joined by the values anymore, since
     the number of instances could grow. For example, the body of
-    ``h(X,Z) := 1 :- f(X) = Y, g(Z) = Y.`` is kept.
+    ``h(X,Z) := 1 :- f(X) = Y, g(Z) = Y.`` is kept. The global variables of the rule are
+    ``not_local``.
     """
-    library = context.lib.library
-    assignments = list(_assignments(statement.head))
-    not_local = global_variables(statement) - {"_"}
-    required: set[str] = set()
-    for _, (*arguments, value), condition, others in assignments:
-        if any(_intensional_functions(context, term) for term in arguments):
-            return None
-        variables = set[str]().union(*map(collect_variables, arguments))
-        required |= variables
-        if not variables - {"_"} <= not_local:
-            # The condition is added, since it binds the local variables.
-            required.update(*map(collect_variables, condition))
-            variables = variables.union(*map(collect_variables, condition))
-            simple = [ast.body.BodySimpleLiteral(library, lit) for lit in condition]
-            if not variables - not_local - {"_"} <= bound_variables(
-                context, [*statement.body, *simple]
-            ):
-                # Functions in these terms have to bind them.
-                required.update(*map(collect_variables, (value, *others)))
-    required &= not_local
-    terms: list[ast.terms.TermFunction] = []
-    kept: list[ast.body.BodyLiteral] = []
-    for literal in statement.body:
-        functions = (
-            _intensional_functions(context, literal) if is_positive(literal) else []
-        )
-        if functions:
-            terms.extend(functions)
-        else:
-            kept.append(literal)
-    if not terms or any(
-        any(_intensional_functions(context, a) for a in term.pool[0].arguments)
-        for term in terms
-    ):
+    context = maybe_defined.context
+    body = list(statement.body)
+    equations = {
+        id(literal): equation
+        for literal in body
+        if (equation := _equation(context, literal)) is not None
+    }
+    atoms = {key: maybe_defined.atom(equation) for key, equation in equations.items()}
+    if not atoms or None in atoms.values():
         return None
-
-    def atom(name: str, term: ast.terms.TermFunction) -> ast.body.BodyLiteral:
-        return create_body_literal(
-            library, ast.terms.TermFunction(library, term.location, name, term.pool)
-        )
-
-    replaced = [(term, atom(term.name, term)) for term in terms]
+    required: set[str] = set()
+    for assignment in _assignments(statement.head):
+        variables = _variables(assignment.arguments)
+        if not variables <= not_local:
+            # The condition is added, since it binds the local variables.
+            variables |= _variables(assignment.condition)
+        required |= variables & not_local
+    entries = [(id(lit), atoms.get(id(lit)) or lit) for lit in body]
     while True:
-        literals = [*(literal for _, literal in replaced), *kept]
-        bound = bound_variables(context, literals)
+        bound = _bound_variables(
+            context, [literal for _, literal in entries], not_local
+        )
         # In ``h(X+Y)``, the variable ``Y`` may only be bound by the value of a function.
         remaining = [
-            entry
-            for entry in replaced
-            if collect_variables(entry[1]) & not_local <= bound
+            entry for entry in entries if _variables([entry[1]]) & not_local <= bound
         ]
-        remaining_kept = [
-            literal
-            for literal in kept
-            if collect_variables(literal) & not_local <= bound
-        ]
-        if len(remaining) == len(replaced) and len(remaining_kept) == len(kept):
+        if len(remaining) == len(entries):
             break
-        replaced, kept = remaining, remaining_kept
+        entries = remaining
     if not required <= bound:
         return None
-    joined = _components(literals, not_local, required)
-    if len(joined) > len(_components(statement.body, not_local, required)):
+    joined = _components([literal for _, literal in entries], not_local, required)
+    if len(joined) > len(_components(body, not_local, required)):
         return None
-    connected = [literal for _, group in joined for literal in group]
-    replaced = [
-        entry for entry in replaced if any(entry[1] is other for other in connected)
-    ]
-    signatures = [term_signature(term) for term, _ in replaced]
-    names = _maybe_defined_predicates(
-        context, program, part, {entry.function for entry in assignments}, signatures
-    )
-    if names is None:
-        return None
-    result = [atom(name, term) for name, (term, _) in zip(names, replaced)]
-    result.extend(
-        literal
-        for literal in kept
-        if not collect_variables(literal) & not_local
-        or any(literal is other for other in connected)
-    )
+    connected = {id(literal) for _, group in joined for literal in group}
+    result: list[ast.body.BodyLiteral] = []
+    for key, literal in entries:
+        if id(literal) in connected or not _variables([literal]) & not_local:
+            result.append(literal)
+            if key in equations:
+                maybe_defined.add_dependency(equations[key])
     return result
 
 
@@ -659,67 +687,73 @@ def derive_assigned_terms(
     statement: ast.statements.Statement,
 ) -> list[ast.statements.Statement]:
     """
-    Add rules that derive the function terms that a rule may assign.
+    Add rules that derive the function terms that a plain rule may assign.
 
     The rule belongs to the given part of the program. The arguments of the auxiliary
     atoms are those of the function, followed by the parameters of the part. The function
     terms that the rule surely assigns are added to the ``record`` of the part.
     """
-    if not isinstance(statement, ast.statements.StatementRule) or not any(
-        _assignments(statement.head)
-    ):
+    if not isinstance(statement, ast.statements.StatementRule):
+        return [statement]
+    assignments = list(_assignments(statement.head))
+    if not assignments:
         return [statement]
     library = context.lib.library
+    location = statement.location
+    all_variables = collect_variables(statement)
     result: list[ast.statements.Statement] = [statement]
-    others, aggregates = _split_body(context, statement)
-    if aggregates:
-        statement = statement.update(library, body=others)
-    weaker_body = _weaker_body(context, program, part, statement)
+    used = set[str]().union(
+        *(_variables([*a.arguments, *a.condition]) for a in assignments)
+    )
+    not_local = global_variables(statement) - {"_"}
+    maybe_defined = _MaybeDefined(
+        context, program, part, {assignment.function for assignment in assignments}
+    )
+    body, all_computing = _split_body(maybe_defined, statement, used, keep_joined=False)
+    certain = statement.update(library, body=body)
+    body, computing = _split_body(maybe_defined, statement, used, keep_joined=True)
+    statement = statement.update(library, body=body)
+    weaker_body = _weaker_body(maybe_defined, statement, not_local)
     if weaker_body is None:
-        *shared, statement = _share_body(context, statement, aggregates)
+        *shared, statement = _share_body(context, statement, computing)
         if shared:
-            body = [*statement.body, *aggregates]
-            result = [*shared, statement.update(library, body=body)]
-    guarantee = _guarantee(context, statement)
+            result = [
+                *shared,
+                statement.update(library, body=[*statement.body, *computing]),
+            ]
+            certain, all_computing = statement, computing
+    guarantee = _guarantee(context, certain, all_computing)
     if guarantee is not None:
         record.guarantees.append(guarantee)
     if weaker_body is not None:
         statement = statement.update(library, body=weaker_body)
-    location = statement.location
-    all_variables = collect_variables(statement)
-    not_local = global_variables(statement)
-    global_body_variables = _global_body_variables(statement)
-    body_variables: set[str] = set().union(*map(collect_variables, statement.body))
+    global_body_variables = not_local & _variables(statement.body)
+    generator = FreshVariableGenerator(set(all_variables))
+    names = {
+        name: generator.fresh_variable(library, location, name).name
+        for name in sorted(_variables(statement.body) - not_local)
+    }
     added: set[str] = set()
-    for signature, (*arguments, value), condition, terms in _assignments(
-        statement.head
-    ):
+    for function, arguments, _, condition in assignments:
         if not isinstance(statement.head, ast.head.HeadSimpleLiteral):
-            record.chosen.add(signature)
-        variables: set[str] = set().union(*map(collect_variables, arguments))
+            record.chosen.add(function)
+        variables = _variables(arguments)
         literals: list[ast.body.BodyLiteral] = []
-        if not variables - {"_"} <= not_local:
-            literals.extend(
-                ast.body.BodySimpleLiteral(library, literal) for literal in condition
+        values = computing
+        if not variables <= not_local:
+            kept, others = _split_literals(context, condition, variables)
+            literals = [ast.body.BodySimpleLiteral(library, lit) for lit in kept]
+            values = [
+                *(ast.body.BodySimpleLiteral(library, lit) for lit in others),
+                *computing,
+            ]
+        required = variables | global_body_variables | _variables(literals)
+        literals.extend(
+            _definedness_atoms(
+                maybe_defined, values, [*statement.body, *literals], required
             )
-        required = variables | global_body_variables
-        required = required.union(*map(collect_variables, literals)) - {"_"}
-        for term in (value, *terms):
-            functions = _intensional_functions(context, term)
-            if functions and not required <= bound_variables(
-                context, [*statement.body, *literals]
-            ):
-                literals.extend(
-                    _definedness_literals(
-                        context, program, part, signature, term, functions
-                    )
-                )
-        atom = _auxiliary_atom(context, location, part.predicates[signature], arguments)
-        generator = FreshVariableGenerator(set(all_variables))
-        names = {
-            name: generator.fresh_variable(library, location, name).name
-            for name in sorted(body_variables - not_local - {"_"})
-        }
+        )
+        atom = _auxiliary_atom(context, location, part.predicates[function], arguments)
         rule = ast.statements.StatementRule(
             library,
             location,
