@@ -155,6 +155,18 @@ def positive_atom(atom: ast.terms.Term) -> ast.terms.Term:
     return atom
 
 
+def is_constraint(statement: ast.statements.Statement) -> bool:
+    """Return whether a statement is a constraint, possibly a weak one, and derives nothing."""
+    if not isinstance(statement, ast.statements.StatementRule):
+        return isinstance(statement, ast.statements.StatementWeakConstraint)
+    head = statement.head
+    return (
+        isinstance(head, ast.head.HeadSimpleLiteral)
+        and isinstance(head.literal, ast.literals.LiteralBoolean)
+        and not head.literal.value
+    )
+
+
 def is_test_for_value(literal: ast.literals.Literal) -> bool:
     """Return whether a literal has the form ``t = _`` or ``_ = t``."""
     return (
@@ -216,6 +228,28 @@ def function_arguments_ast(
     # return name, [
     #     ast.terms.TermSymbolic(library, node.location, cast(Symbol, a)) for a in arguments
     # ]
+
+
+def true_over_variables(
+    library: Library, literal: ast.literals.Literal
+) -> ast.literals.LiteralComparison:
+    """Return the literal ``(X,) = (X,)``, which is true and has the same variables."""
+    names: set[str] = set()
+
+    def visit(node: AST) -> None:
+        if isinstance(node, ast.terms.TermVariable):
+            names.add(node.name)
+        elif not isinstance(node, ast.terms.TermSymbolic):
+            node.visit(visit)
+
+    visit(literal)
+    arguments = [
+        ast.terms.TermVariable(library, literal.location, name)
+        for name in sorted(names - {"_"})
+    ]
+    entry = ast.terms.ArgumentTuple(library, arguments)
+    variables = ast.terms.TermTuple(library, literal.location, [entry])
+    return make_equation(library, literal.location, variables, variables)
 
 
 class FreshVariableGenerator:

@@ -154,11 +154,20 @@ class TestNegatedConditions(unittest.TestCase):
             "argument and value of an assignment": (
                 "k(f(X)) := g(f(X)) :- 0 = #count{ Y : q(Y), not p(X+1) }.",
                 """
-                Fk(FUN,FUN3) :- Ff(X,FUN); Fg(FUN,FUN3); 0 = #count { Y: q(Y), not AUX1(X) }.
-                MDF_k(FUN) :- MDF_g(FUN); Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }.
+                AUX2(FUN) :- Ff(X,FUN); 0 = #count { Y: q(Y), not AUX1(X) }.
+                Fk(FUN,FUN3) :- AUX2(FUN); Fg(FUN,FUN3).
+                MDF_k(FUN) :- AUX2(FUN).
                 AUX1(X) :- p(1*X+1); Ff(X,*).
                 """,
                 ["k(5)=1"],
+            ),
+            "function in a bound and an element": (
+                "s :- not #count{ f(X),Y : h(X,Y) = Y } <= f(X), q(X).",
+                """
+                s :- q(X); not AUX1(X).
+                AUX1(X) :- q(X); Ff(X,FUN2); #count { FUN2,Y: Fh(X,Y,Y) } <= FUN2.
+                """,
+                [""],
             ),
             "bound of a body aggregate": (
                 "s(X) :- f(X) > #count{ Y : q(Y), not p(X+Y) }.",
@@ -380,6 +389,19 @@ class TestNegatedConditions(unittest.TestCase):
             """
             s(X): q(X), not AUX2(X); a.
             AUX2(X) :- p(1*X+1); q(X).
+            """,
+        )
+
+    def test_comparisons_with_conditional_heads(self):
+        """A literal that becomes an auxiliary atom gets the literals that bind it."""
+        self.assertRewritten(
+            "f(1) := 1. r(X) : q(X). a(Y) :- q(Y), not f(X) < Y.",
+            """
+            Ff(1,1).
+            MDF_f(1).
+            r(X): q(X).
+            a(Y) :- q(Y); not AUX1(Y).
+            AUX1(Y) :- Ff(*,FUN); q(Y); FUN<Y.
             """,
         )
 

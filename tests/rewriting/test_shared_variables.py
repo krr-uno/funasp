@@ -61,7 +61,11 @@ CASES = {
     ),
     "values named in the element and in the body": (
         "a :- p(f(X)), #sum { Y: f(X) = Y } > 1.",
-        "a :- p(FUN); #sum { Y: f(X)=Y } > 1; f(X)=FUN.",
+        "a :- p(FUN); #sum { FUN } > 1; f(X)=FUN.",
+    ),
+    "value in the element that the body also uses": (
+        "a(Y) :- p(f(X)), q(Y), #sum { 1: f(X) = Y } > 0.",
+        "a(Y) :- p(FUN); q(Y); #sum { 1: f(X)=Y } > 0; f(X)=FUN.",
     ),
     "choice": (
         "{ a(f(X),Y) : q(Y) } :- p(f(X)).",

@@ -6,18 +6,17 @@ plain clingo AST with prefixed atoms (``a := 1`` becomes ``Fa(1)``). This
 pipeline turns that purely syntactic encoding into a semantically correct
 ASP program, mirroring the old FASP-node pipeline:
 
-1. Per statement: move negated atoms from the head to the body, expand pools, rewrite ``#some`` assignments, normalize aggregate
-   assignments, rewrite negated body literals, and collect intensional function
-   signatures, the names of constants, and the declarations of integer functions.
+1. Per statement: move negated atoms from the head to the body, expand pools, rewrite
+   ``#some`` assignments, normalize aggregate assignments, rewrite negated body
+   literals, and collect intensional function signatures, the names of constants, and the declarations of integer functions.
    Then rename program parameters that have the name of a function, and describe the
    program parts and the functions that they assign (``ProgramParts``).
 2. Per statement: move arguments of ``#some`` assignments that may be undefined to the
    body, check that constraints only have integer functions, ignore assignments
-   of other values to integer functions, lift negated condition literals over intensional
-   functions into auxiliary rules, and add rules deriving the function terms that may be
+   of other values to integer functions, unnest intensional functions, lift negated
+   literals that still have functions into auxiliary rules, and add rules deriving the function terms that may be
    assigned. Then determine which functions are surely defined.
-3. Per statement: unnest intensional functions, rename parser prefixes to the configured
-   prefix, rewrite functional equalities into prefixed literals, let the theory solver
+3. Per statement: rename parser prefixes to the configured prefix, rewrite functional equalities into prefixed literals, let the theory solver
    rewrite its theory atoms, turn conditional literals back into negated ones where this
    has the same meaning, and run clingo's statement rewriting. Constants and the
    parameters of the current program part are protected from clingo's simplifications.
@@ -166,6 +165,7 @@ def _add_auxiliary_rules(
                 stmt.rewrite(partial(bind_some_arguments, context))
             stmt.rewrite(partial(check_constraints, context))
             stmt.rewrite(partial(restrict_integer_functions, context, is_some=is_some))
+            stmt.rewrite(partial(unnest_statement, context))
             stmt.rewrite(partial(lift_negated_conditions, context))
             stmt.rewrite(derive)
     return {
@@ -176,7 +176,6 @@ def _add_auxiliary_rules(
 
 def _flatten(context: RewriteContext, stmt: Statement) -> None:
     """Turn the functions in a statement into prefixed atoms."""
-    stmt.rewrite(partial(unnest_statement, context))
     stmt.rewrite(partial(rename_prefixes, context))
     stmt.rewrite(partial(prefix_comparisons, context))
     stmt.rewrite(partial(rewrite_theory_atoms, context))

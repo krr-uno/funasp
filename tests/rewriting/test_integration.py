@@ -227,7 +227,7 @@ class TestRewriteStatements(unittest.TestCase):
             Fc(1).
             MDF_c.
             Fa(b) :- p(FUN); Fc(FUN).
-            MDF_a :- p(FUN); Fc(FUN).
+            MDF_a :- MDF_c.
             p(FUN) :- Fc(FUN).
             :- MDF_a; 1 < #count { V: Fa(V) }.
             :- MDF_c; 1 < #count { V: Fc(V) }.
@@ -393,7 +393,7 @@ class TestRewriteStatements(unittest.TestCase):
             Fa(1).
             MDF_a_2.
             #count { 0,Ff(FUN2,1): Ff(FUN2,1) } = FUN2 :- Fa(FUN2).
-            MDF_f_2(FUN) :- Fa(FUN).
+            MDF_f_2(FUN2) :- Fa(FUN2).
             :- MDF_a_2; 1 < #count { V: Fa(V) }.
             :- MDF_f_2(X0); 1 < #count { V: Ff(X0,V) }.
             """,
@@ -404,8 +404,9 @@ class TestRewriteStatements(unittest.TestCase):
         self.assertTransformEqual(
             "fibo(X) := Y :- number(X); X>1; fibo(X-1) + fibo(X-2)=Y.",
             """
-            Ffibo(X,Y) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
-            MDF_fibo(X) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
+            AUX1(X,Y) :- number(X); Ffibo(1*X+(-1),FUN); Ffibo(1*X+(-2),FUN2); X>1; Y=FUN+FUN2.
+            Ffibo(X,Y) :- AUX1(X,Y).
+            MDF_fibo(X) :- AUX1(X,Y).
             :- MDF_fibo(X0); 1 < #count { V: Ffibo(X0,V) }.
             """,
         )
@@ -874,7 +875,7 @@ class TestRewriteStatements(unittest.TestCase):
             Fa(1).
             MDF_a.
             #count { X: Fking(FUN,X): p(X,FUN), Fa(FUN) }.
-            MDF_king(FUN) :- Fa(FUN).
+            MDF_king(FUN) :- p(*,FUN); Fa(FUN).
             :- MDF_a; 1 < #count { V: Fa(V) }.
             :- MDF_king(X0); 1 < #count { V: Fking(X0,V) }.
             """,
