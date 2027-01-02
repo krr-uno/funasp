@@ -2,6 +2,7 @@ from itertools import count
 from typing import (
     Any,
     Callable,
+    Iterable,
     NamedTuple,
     Optional,
     Sequence,
@@ -10,7 +11,7 @@ from typing import (
 
 from clingo_funasp import ast
 from clingo_funasp.core import Library, Location, Position
-from clingo_funasp.symbol import Symbol, SymbolType
+from clingo_funasp.symbol import Function, Symbol, SymbolType
 
 AST = (
     ast.statements.Statement
@@ -97,6 +98,22 @@ def create_literal(
         position = Position(library, "<aux>", 0, 0)
         location = Location(position, position)
     return ast.literals.LiteralSymbolic(library, location, sign, atom)
+
+
+def generated_location(library: Library) -> Location:
+    """Return the location of statements that do not belong to one of the program."""
+    position = Position(library, "<functional>", 0, 0)
+    return Location(position, position)
+
+
+def parameter_terms(
+    library: Library, location: Any, parameters: Iterable[str]
+) -> list[ast.terms.Term]:
+    """Return the terms for the parameters of a program part."""
+    return [
+        ast.terms.TermSymbolic(library, location, Function(library, name))
+        for name in parameters
+    ]
 
 
 def create_body_literal(

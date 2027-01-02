@@ -64,7 +64,8 @@ funasp/
     _parsing.py       # parse_string/parse_files wrappers over clingo_funasp.ast.parse_*
     _rewritings/
       __init__.py     # Pipeline orchestrator: rewrite_statements()
-      context.py      # RewriteContext (shared state across rewriting)
+      context.py      # RewriteContext (shared state across rewriting), EarlierPrograms (state between parse calls)
+      program_parts.py  # sections and parts of the program, and the functions that each part assigns
       types.py        # SymbolSignature, Dependent
       prefixes.py     # --prefix-fun: rename parser's F/FS to the configured prefix
       collectors.py   # intensional-function signatures from prefixed heads + collect_variables
@@ -86,7 +87,8 @@ funasp/
       anonymous_variables.py  # keeps clingo's second rewriting from splitting variables
       assigned_terms.py  # MDF_f(X) :- Body. for each rule assigning f(X)
       show_assignments.py  # show functions as terms __csp(f(X),V) for --out-assign
-      constraints.py  # uniqueness constraints :- MDF_f(X), 1 < #count{V: Ff(X,V)}. and SDF_f (surely defined)
+      guarantees.py   # which functions are surely defined, SDF_f(X) :- Body. and :- SDF_f(X), not Ff(X,_).
+      constraints.py  # uniqueness constraints :- MDF_f(X), 1 < #count{V: Ff(X,V)}.
   util/
     ast.py            # AST helpers, FreshVariableGenerator, ParsingException, SyntacticError
     iterables.py      # iteration helpers

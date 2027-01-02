@@ -15,7 +15,7 @@ from funasp.ast import (
     parse_string,
     rewrite_statements,
 )
-from funasp.ast._rewritings.types import Dependent, SymbolSignature
+from funasp.ast._rewritings.context import EarlierPrograms
 from funasp.core import Library
 from funasp.solve import Model
 from funasp.theory import clingcon_definition, create_clingcon, uses_clingcon
@@ -58,12 +58,10 @@ class Control:
         self._show_assignments = show_assignments
         self._is_complete = is_complete
         self._rewritten_programs: list[str] = []
-        self._functions: set[SymbolSignature] = set()
-        self._dependents: dict[SymbolSignature, set[Dependent]] = {}
-        self._integer_functions: set[SymbolSignature] = set()
+        #: What the next program has to know about the ones parsed so far.
+        self._earlier = EarlierPrograms()
         self._result: Optional[clingo_funasp.solve.SolveResult] = None
         self._clingcon = clingcon
-        self._theories: list[ast.statements.StatementTheory] = []
         #: The theory in use, which is None for programs without constraints.
         self._theory: Theory | None = None
 
@@ -76,7 +74,7 @@ class Control:
         if self._theory is not None:
             return self._theory
         clingcon = self._clingcon or create_clingcon(self.library)
-        defined = [*self._theories, *definitions]
+        defined = [*self._earlier.theories, *definitions]
         if not uses_clingcon(statements, defined, clingcon is not None):
             return None
         return clingcon
@@ -93,14 +91,11 @@ class Control:
             self.library,
             self.prefix,
             constants=self.clingo_control.const_map,
-            known_functions=self._functions,
-            dependents=self._dependents,
+            earlier=self._earlier,
             show_assignments=self._show_assignments,
             is_complete=self._is_complete,
-            theories=self._theories,
             theory=theory,
             theory_definitions=clingcon_definition(self.library) if theory else (),
-            integer_functions=self._integer_functions,
         )
         rewritten = rewrite_statements(rewrite_ctx, statements)
         program = ast.Program(self.library.library, self.library.clingo_logger)
@@ -115,10 +110,7 @@ class Control:
         self._rewritten_programs.append(
             "\n".join(str(s) for wrapper in rewritten for s in wrapper.rewritten)
         )
-        self._functions = rewrite_ctx.intensional_functions
-        self._dependents = rewrite_ctx.dependents
-        self._integer_functions = rewrite_ctx.integer_functions
-        self._theories.extend(definitions)
+        self._earlier = rewrite_ctx.extend_earlier()
 
     def parse_files(self, files: Sequence[str]) -> None:
         """
