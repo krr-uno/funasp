@@ -53,38 +53,31 @@ The rule is weaker if the body gets values from functions, as in
 clasp would have to guess whether some value of ``f(X)`` satisfies the body.
 
 Programs may also test whether a function is defined, as in ``p(X) :- f(X) = _.`` Such a
-test must be exact, so ``MDF_f`` cannot be used. Instead, clasp is told which terms are
-surely defined, i.e., assigned by a choice of at least one value, or by a rule whose value
-consists of such terms::
-
-    SDF_f(X) :- #count{ V : p(X,V) } >= 1, q(X).
-    :- SDF_f(X), not Ff(X,_).
-
-The constraint holds in all answer sets. It makes clasp derive that ``f(X)`` is defined
-instead of guessing it. Conversely, if ``f(X)`` has to be defined, clasp derives that one of
-the rules for it applies from the constraint::
-
-    :- Ff(X,_), not MDF_f(X).
-
-It is only added if the program is complete, since rules added later may define ``f(X)``.
+test must be exact, so ``MDF_f`` cannot be used. For these tests, this module records which
+rules surely assign a function (see ``guarantees.py``).
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple
 
 from clingo_funasp import ast, symbol
 
 from funasp.ast import PARSER_PREFIX
 from funasp.ast._rewritings.collectors import collect_variables
 from funasp.ast._rewritings.context import RewriteContext
+from funasp.ast._rewritings.guarantees import (
+    AssignmentRecord,
+    Guarantee,
+    term_signature,
+)
 from funasp.ast._rewritings.negated_conditions import (
     ConditionLifter,
     assigned_variables,
     global_variables,
     is_positive,
 )
-from funasp.ast._rewritings.types import SymbolSignature
+from funasp.ast._rewritings.program_parts import Part, ProgramParts
+from funasp.ast._rewritings.types import Dependent, SymbolSignature
 from funasp.util.ast import (
     AST,
     FreshVariableGenerator,
@@ -95,62 +88,49 @@ from funasp.util.ast import (
     is_number,
     is_total,
     make_equation,
+    parameter_terms,
     positive_atom,
 )
 
 
-def term_signature(term: ast.terms.TermFunction) -> SymbolSignature:
-    """Return the signature of a function term without pools."""
-    return SymbolSignature(term.name, len(term.pool[0].arguments))
-
-
-class MaybeDefinedPredicates(Protocol):
-    """The auxiliary predicates of the functions assigned in the program parts."""
-
-    def maybe_defined_name(self, function: SymbolSignature) -> str:
-        """Return the auxiliary predicate for a function assigned in the current part."""
-
-    def derive_from(
-        self, functions: Iterable[SymbolSignature], others: Sequence[SymbolSignature]
-    ) -> list[str] | None:
-        """Return the predicates from which the ones of the functions can be derived."""
-
-    def add_guarantee(self, guarantee: "Guarantee") -> None:
-        """Record that a rule of the current part surely assigns a function."""
-
-    def add_chosen(self, function: SymbolSignature) -> None:
-        """Record that a choice in the current part assigns a function."""
-
-
-@dataclass
-class Guarantee:
+def _maybe_defined_predicates(
+    context: RewriteContext,
+    program: ProgramParts,
+    part: Part,
+    functions: set[SymbolSignature],
+    others: Sequence[SymbolSignature],
+) -> list[str] | None:
     """
-    A function term that is defined whenever the body of a rule holds.
+    Return the auxiliary predicates from which those of functions can be derived.
 
-    If the assigned value contains other functions, their terms are the ``values``,
-    which have to be defined as well. If ``is_choice`` is true, the rule is a choice of
-    at least one value. The ``parameters`` are the names of the program parameters
-    in the rule.
+    A rule of the part assigns values that depend on the ``others`` to the
+    ``functions``. The result is ``None``, and no dependency is recorded, if the
+    auxiliary atoms of some of them do not cover all their terms, because they are
+    assigned in several parts, for each value of a parameter, or outside of the program.
+    Recursive functions are excluded as well: since the auxiliary atoms ignore the
+    values, there could be infinitely many.
     """
-
-    function: SymbolSignature
-    arguments: Sequence[ast.terms.Term]
-    body: Sequence[ast.body.BodyLiteral]
-    location: Any
-    values: Sequence[ast.terms.TermFunction] = ()
-    is_choice: bool = False
-    parameters: Sequence[str] = ()
-
-
-def parameter_terms(
-    context: RewriteContext, location: Any, parameters: Iterable[str]
-) -> list[ast.terms.Term]:
-    """Return the terms for the parameters of a program part."""
-    library = context.lib.library
-    return [
-        ast.terms.TermSymbolic(library, location, symbol.Function(library, name))
-        for name in parameters
-    ]
+    # None of the others may depend on the functions.
+    excluded = functions | {
+        dependent.function for dependent in context.all_dependents(functions)
+    }
+    names: list[str] = []
+    for other in others:
+        source = program.only_part(other)
+        if (
+            source is None
+            or source.parameters
+            or other in context.declared_functions
+            or other in excluded
+        ):
+            return None
+        names.append(source.predicates[other])
+    dependents = {
+        Dependent(function, part.name, part.parameters) for function in functions
+    }
+    for other in others:
+        context.dependents.setdefault(other, set()).update(dependents)
+    return names
 
 
 def _intensional_functions(
@@ -209,7 +189,8 @@ def _intensional_functions(
 
 def _definedness_literals(
     context: RewriteContext,
-    parts: MaybeDefinedPredicates,
+    program: ProgramParts,
+    part: Part,
     function: SymbolSignature,
     value: Any,
     terms: Sequence[ast.terms.TermFunction],
@@ -223,7 +204,9 @@ def _definedness_literals(
     location = value.location
     names = None
     if not has_several_values(value):
-        names = parts.derive_from([function], [*map(term_signature, terms)])
+        names = _maybe_defined_predicates(
+            context, program, part, {function}, [*map(term_signature, terms)]
+        )
     if names is None:
         anonymous = ast.terms.TermVariable(library, location, "_", anonymous=True)
         equation = make_equation(library, location, value, anonymous)
@@ -336,7 +319,7 @@ def _auxiliary_atom(
 ) -> ast.literals.Literal:
     """Return an auxiliary atom with the parameters of the program part added."""
     library = context.lib.library
-    parameters = parameter_terms(context, location, context.program_parameters)
+    parameters = parameter_terms(library, location, context.program_parameters)
     entry = ast.terms.ArgumentTuple(library, [*arguments, *parameters])
     return create_literal(
         library, ast.terms.TermFunction(library, location, name, [entry])
@@ -535,7 +518,13 @@ def _guarantee(
         return None
     is_choice = not isinstance(head, ast.head.HeadSimpleLiteral)
     return Guarantee(
-        function, terms, statement.body, statement.location, values, is_choice
+        function,
+        terms,
+        statement.body,
+        statement.location,
+        values,
+        is_choice,
+        context.program_parameters,
     )
 
 
@@ -564,7 +553,8 @@ def _components(
 
 def _weaker_body(
     context: RewriteContext,
-    parts: MaybeDefinedPredicates,
+    program: ProgramParts,
+    part: Part,
     statement: ast.statements.StatementRule,
 ) -> Sequence[ast.body.BodyLiteral] | None:
     """
@@ -646,7 +636,9 @@ def _weaker_body(
         entry for entry in replaced if any(entry[1] is other for other in connected)
     ]
     signatures = [term_signature(term) for term, _ in replaced]
-    names = parts.derive_from({entry.function for entry in assignments}, signatures)
+    names = _maybe_defined_predicates(
+        context, program, part, {entry.function for entry in assignments}, signatures
+    )
     if names is None:
         return None
     result = [atom(name, term) for name, (term, _) in zip(names, replaced)]
@@ -661,14 +653,17 @@ def _weaker_body(
 
 def derive_assigned_terms(
     context: RewriteContext,
-    parts: MaybeDefinedPredicates,
+    program: ProgramParts,
+    part: Part,
+    record: AssignmentRecord,
     statement: ast.statements.Statement,
 ) -> list[ast.statements.Statement]:
     """
     Add rules that derive the function terms that a rule may assign.
 
-    The auxiliary predicates are managed by ``parts``. The arguments of their atoms are
-    those of the function, followed by the parameters of the current program part.
+    The rule belongs to the given part of the program. The arguments of the auxiliary
+    atoms are those of the function, followed by the parameters of the part. The function
+    terms that the rule surely assigns are added to the ``record`` of the part.
     """
     if not isinstance(statement, ast.statements.StatementRule) or not any(
         _assignments(statement.head)
@@ -679,7 +674,7 @@ def derive_assigned_terms(
     others, aggregates = _split_body(context, statement)
     if aggregates:
         statement = statement.update(library, body=others)
-    weaker_body = _weaker_body(context, parts, statement)
+    weaker_body = _weaker_body(context, program, part, statement)
     if weaker_body is None:
         *shared, statement = _share_body(context, statement, aggregates)
         if shared:
@@ -687,7 +682,7 @@ def derive_assigned_terms(
             result = [*shared, statement.update(library, body=body)]
     guarantee = _guarantee(context, statement)
     if guarantee is not None:
-        parts.add_guarantee(guarantee)
+        record.guarantees.append(guarantee)
     if weaker_body is not None:
         statement = statement.update(library, body=weaker_body)
     location = statement.location
@@ -700,7 +695,7 @@ def derive_assigned_terms(
         statement.head
     ):
         if not isinstance(statement.head, ast.head.HeadSimpleLiteral):
-            parts.add_chosen(signature)
+            record.chosen.add(signature)
         variables: set[str] = set().union(*map(collect_variables, arguments))
         literals: list[ast.body.BodyLiteral] = []
         if not variables - {"_"} <= not_local:
@@ -715,11 +710,11 @@ def derive_assigned_terms(
                 context, [*statement.body, *literals]
             ):
                 literals.extend(
-                    _definedness_literals(context, parts, signature, term, functions)
+                    _definedness_literals(
+                        context, program, part, signature, term, functions
+                    )
                 )
-        atom = _auxiliary_atom(
-            context, location, parts.maybe_defined_name(signature), arguments
-        )
+        atom = _auxiliary_atom(context, location, part.predicates[signature], arguments)
         generator = FreshVariableGenerator(set(all_variables))
         names = {
             name: generator.fresh_variable(library, location, name).name
